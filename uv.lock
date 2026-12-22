@@ -692,7 +692,7 @@ wheels = [
 
 [[package]]
 name = "flyconn"
-version = "0.4.0"
+version = "0.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "duckdb" },
@@ -708,9 +708,9 @@ dependencies = [
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "typer" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a5/12/2670d2d374913b97cf93306111524b2daa28a155bbeecadf49ada0c51e4a/flyconn-0.4.0.tar.gz", hash = "sha256:c17c1bd10e8db35ea961d975808c5992df3add829e463dfd1a4531a2935b2f89", size = 562577, upload-time = "2026-10-23T15:33:43.772Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/05/1d/317d343e40bf76ee6752f77c8b02b35ce13a9f8f0162992d4e1e4478c022/flyconn-0.5.1.tar.gz", hash = "sha256:b754096eb7140ede30bd7f36f744d7a2a8677ddff6c27e9ec22d70be5706f800", size = 595805, upload-time = "2026-12-18T17:46:22.683Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fb/eb/6bffe49d612f9c3c23ff5b00435b801062a20866d5a847704b3011f87249/flyconn-0.4.0-py3-none-any.whl", hash = "sha256:f3cbf3ead747125b8f0706e30594daf38c94e9ab42a62070abeaa196abe6f9e9", size = 162192, upload-time = "2026-10-23T15:33:42.416Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/e3/623b2a27c834535638252dcd7840fc5a2a8e3cd80dad3a5b57bb6884c0b4/flyconn-0.5.1-py3-none-any.whl", hash = "sha256:7e1ab434ae2e42ec905434a1be354d5f3738032ac6c30483eacc7b69dd11e3fe", size = 166207, upload-time = "2026-12-18T17:46:21.394Z" },
 ]
 
 [package.optional-dependencies]
@@ -737,7 +737,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "flyconn", extras = ["sim"], specifier = ">=0.4,<0.5" },
+    { name = "flyconn", extras = ["sim"], specifier = ">=0.5.1,<0.6" },
     { name = "mcp", specifier = ">=2.3,<3" },
 ]
 

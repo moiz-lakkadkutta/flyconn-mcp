@@ -15,7 +15,7 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 dependencies = [
-  "flyconn[sim]>=0.4,<0.5",
+  "flyconn[sim]>=0.5.1,<0.6",
   "mcp>=2.3,<3",
 ]
 
