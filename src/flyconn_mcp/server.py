@@ -8,7 +8,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from flyconn_mcp import __version__, paths, queries
+from flyconn_mcp import __version__, compare, paths, queries
+from flyconn_mcp.compare import CrossComparison
 from flyconn_mcp.datasets import DatasetCatalogue, catalogue
 from flyconn_mcp.paths import PathSearch
 from flyconn_mcp.queries import Direction, NeuronSearch, Partners
@@ -102,6 +103,40 @@ def find_paths(
     net sign from predicted neurotransmitters, and how stable each path is across synapse
     thresholds and NT-sign samples."""
     return paths.find_paths(dataset, source_type, target_type, max_hops, min_weight, top_n, seed)
+
+
+@server.tool(annotations=_QUERY)
+def compare_across_datasets(
+    cell_type: Annotated[
+        str, Field(description="Exact cell type in dataset_a's names, e.g. 'MN9' in MaleCNS.")
+    ],
+    dataset_a: Annotated[str, Field(description="Dataset ref from list_datasets.")] = (
+        DEFAULT_DATASET
+    ),
+    dataset_b: Annotated[str, Field(description="Dataset ref to compare against.")] = (
+        "flywire@783"
+    ),
+    type_b: Annotated[
+        str | None,
+        Field(
+            description="dataset_b's name for the type; omit to use the published "
+            "cross-reference (e.g. MaleCNS MN9 -> FlyWire CB0701)."
+        ),
+    ] = None,
+    direction: Annotated[
+        compare.Direction, Field(description="Compare input partners or output partners.")
+    ] = "downstream",
+    min_weight: Annotated[int, Field(ge=1)] = 5,
+    n_permutations: Annotated[int, Field(ge=10, le=compare.MAX_PERMUTATIONS)] = 1000,
+    seed: int = 0,
+    top_n: Annotated[int, Field(ge=1, le=50)] = 10,
+) -> CrossComparison:
+    """Compare one cell type's partner profile between two connectomes (e.g. male MaleCNS vs
+    female FlyWire), against the left/right variability within each brain. Returns similarity,
+    a permutation p-value, a graded verdict, and the partner types that differ most."""
+    return compare.compare_across_datasets(
+        cell_type, dataset_a, dataset_b, type_b, direction, min_weight, n_permutations, seed, top_n
+    )
 
 
 def main() -> None:
