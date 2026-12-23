@@ -72,20 +72,13 @@ NAMES: dict[str, str] = {
 ASKS: dict[str, str] = {
     "stricter_threshold": "Is it still true if only stronger links count (2 and 4 times the "
     "synapses)?",
-    "sign_guesses": "Excite or inhibit is predicted, not measured. Is it still true if those "
-    f"predictions are redrawn {N_SIGN_DRAWS} times?",
     "other_fly": "Is it also true in a second fly's brain?",
     "each_side": "Is it true for the left and the right side of the brain?",
     "the_crowd": "Could most cell types of the same broad kind say the same?",
+    "sign_guesses": "Excite or inhibit is predicted, not measured. Is it still true if those "
+    f"predictions are redrawn {N_SIGN_DRAWS} times?",
 }
-EVERYDAY: dict[str, str] = {
-    "stricter_threshold": "Two towns look connected on a map. Are they still, if you erase the "
-    "footpaths and keep the main roads?",
-    "sign_guesses": "A forecast says rain. Would slightly different forecasts still say rain?",
-    "other_fly": "One house has the kitchen by the front door. Does the house next door?",
-    "each_side": "One shoe fits. Does the other?",
-    "the_crowd": "My town has a road to London. So do most towns.",
-}
+NUMBER = {a: i for i, a in enumerate(ASKS, 1)}  # an attack keeps its number all game
 NOT_AVAILABLE: dict[str, str] = {
     "silencing_simulation": "Not available yet: would silence neurons in a simulated brain.",
     "rewired_brain": "Not available yet: would repeat a simulation in brains with shuffled wiring.",
@@ -419,6 +412,10 @@ class Opening(BaseModel):
 
 
 class ClaimCard(BaseModel):
+    say: str | None = Field(
+        description="Simple version: send the user exactly this text and nothing else. Null when "
+        "the claim has no simple version. Ignore it in the expert version."
+    )
     claim_id: str = Field(description="Pass this to attack_claim.")
     claim: str
     status: Status
@@ -427,12 +424,13 @@ class ClaimCard(BaseModel):
     latest: Check | None = Field(description="The attack that was just run.")
     checks: list[Check]
     attacks_left: list[str] = Field(description="Ids for attack_claim, in the order of `menu`.")
-    menu: list[str] = Field(description="Show these lines to the user exactly as written.")
+    menu: list[str] = Field(description="Expert version: show these lines exactly as written.")
     caution: str | None = Field(
-        description="Known without any attack. Tell the user with the final card, not before: "
-        "it gives away the both sides check."
+        description="Expert version: how complete the data are. Tell the user with the final card."
     )
-    repair_hint: str | None = Field(description="A nearby claim that the wiring does support.")
+    repair_hint: str | None = Field(
+        description="A nearby claim nobody has attacked yet. Quote it with its warning."
+    )
     provenance: list[Provenance]
 
 
@@ -444,7 +442,7 @@ class Session:
     prov: dict[str, Provenance] = field(default_factory=dict)
     repair: tuple[int, Claim] | None = None  # (synapse threshold, nearby claim true there)
     uneven: str = ""  # set when one side has far fewer traced synapses than the other
-    sides: dict[str, dict[str, Any]] = field(default_factory=dict)  # filled when uneven
+    auto: list[str] = field(default_factory=list)  # checks finish_claim ran by itself
 
 
 _sessions: OrderedDict[str, Session] = OrderedDict()
@@ -459,14 +457,15 @@ def _applicable(c: Claim) -> list[str]:
     return [a for a in ASKS if a not in skip]
 
 
-def _by_outcome(s: Session) -> dict[str, list[str]]:
+def by_outcome(s: Session) -> dict[str, list[str]]:
     by: dict[str, list[str]] = {}
-    for name, r in s.results.items():
-        by.setdefault(r.outcome, []).append(name)
+    for name in ASKS:  # a fixed order, so a rebuilt card reads the same
+        if name in s.results:
+            by.setdefault(s.results[name].outcome, []).append(name)
     return by
 
 
-def _verdict(s: Session) -> tuple[Status, str]:
+def verdict(s: Session) -> tuple[Status, str]:
     """The worst outcome decides. "Still standing" needs every check that was run to have held."""
     c = s.claim
     if not s.opening.true:
@@ -478,7 +477,7 @@ def _verdict(s: Session) -> tuple[Status, str]:
     tail = f" Not run: {named([a for a in todo if a not in s.results] + list(NOT_AVAILABLE))}."
     if not s.results:
         return "untested", "True in the wiring as stated. Nothing has attacked it yet." + tail
-    by = _by_outcome(s)
+    by = by_outcome(s)
     weak, unclear, held = (by.get(k, []) for k in ("weakened", "inconclusive", "held"))
     also = f" Also weakened by: {named(weak)}." if weak else ""
     unsure = f" Could not decide: {named(unclear)}." if unclear else ""
@@ -502,19 +501,35 @@ def _verdict(s: Session) -> tuple[Status, str]:
     )
 
 
-def _card(s: Session, latest: Check | None) -> ClaimCard:
+def attacks_left(s: Session) -> list[str]:
+    return [a for a in _applicable(s.claim) if a not in s.results] if s.opening.true else []
+
+
+ALTERNATIVE = "Untested alternative, do not cite yet:"
+
+
+def alternative(s: Session) -> str:
+    """The nearby claim after the ALTERNATIVE label; the same words in the game and the card."""
+    if s.repair is None:
+        return ""
+    k, c = s.repair
+    return f"in {label(c.dataset)}, counting only {k}+ synapses, {c.sentence()}."
+
+
+def _card(s: Session, latest: Check | None, say: str | None = None) -> ClaimCard:
     c = s.claim
-    status, verdict = _verdict(s)
+    status, text = verdict(s)
     checks = [
         s.results.get(a) or Check(attack=a, outcome="not_run", headline=ASKS[a])
         for a in _applicable(c)
     ] + [Check(attack=a, outcome="not_run", headline=t) for a, t in NOT_AVAILABLE.items()]
-    left = [a for a in _applicable(c) if a not in s.results] if s.opening.true else []
+    left = attacks_left(s)
     return ClaimCard(
+        say=say,
         claim_id=c.id,
         claim=c.sentence(),
         status=status,
-        verdict=verdict,
+        verdict=text,
         opening=Opening(
             true=s.opening.true,
             headline=f"At {c.min_weight}+ synapses in {label(c.dataset)}: {s.opening.text}.",
@@ -523,14 +538,10 @@ def _card(s: Session, latest: Check | None) -> ClaimCard:
         latest=latest,
         checks=checks,
         attacks_left=left,
-        menu=[f"{i}. {NAMES[a]}. {ASKS[a]} {EVERYDAY[a]}" for i, a in enumerate(left, 1)]
+        menu=[f"{NUMBER[a]}. {NAMES[a]}. {ASKS[a]}" for a in left]
         + (["Or say stop to see your claim card."] if left else []),
-        caution=f"{side_words(c, s.sides)} {s.uneven}" if s.uneven else None,
-        repair_hint=(
-            f"At {s.repair[0]}+ synapses this is true instead: {s.repair[1].sentence()}."
-            if s.repair
-            else None
-        ),
+        caution=s.uneven or None,
+        repair_hint=f"{ALTERNATIVE} {alternative(s)}" if s.repair else None,
         provenance=list(s.prov.values()),
     )
 
@@ -821,12 +832,11 @@ def state_claim(c: Claim) -> ClaimCard:
         s.repair = _repair(c, w, c.min_weight)
     elif text := _uneven(c, w):
         s.uneven = text
-        s.sides = {k: t.numbers for k, t in _side_tests(c, w).items()}
     _sessions[c.id] = s
     _sessions.move_to_end(c.id)
     while len(_sessions) > MAX_CLAIMS:
         _sessions.popitem(last=False)
-    return _card(s, None)
+    return _card(s, None, simple.opening(s) if simple.known(c) else None)
 
 
 def open_session(claim_id: str) -> Session:
@@ -843,7 +853,7 @@ def attack_claim(claim_id: str, attack: Attack) -> ClaimCard:
     s = open_session(claim_id)
     if not s.opening.true:
         raise ToolError("This claim is already false as stated. State a new one with state_claim.")
-    left = [a for a in _applicable(s.claim) if a not in s.results]
+    left = attacks_left(s)
     options = f"Attacks left: {', '.join(left)}." if left else "No attacks are left; state another."
     if attack in s.results:
         raise ToolError(
@@ -862,50 +872,17 @@ def attack_claim(claim_id: str, attack: Attack) -> ClaimCard:
     s.results[attack] = result
     if attack == "stricter_threshold" and result.outcome == "broke":
         s.repair = _repair(s.claim, w, 2 * s.claim.min_weight)
-    return _card(s, result)
+    return _card(s, result, simple.after_attack(s, result) if simple.known(s.claim) else None)
 
 
-PROMPT = """\
-You are hosting "Reviewer 2", a game about claims on real fly-brain wiring.
+def finish_claim(claim_id: str) -> ClaimCard:
+    """The final card. When one side of the target is poorly mapped, the left/right check is
+    run now if the player skipped it: the card may not hint at a result it calls "not run"."""
+    s = open_session(claim_id)
+    if s.uneven and "each_side" not in s.results:
+        s.results["each_side"] = _each_side(s, load(s.claim.dataset))
+        s.auto.append("each_side")
+    return _card(s, None, simple.final(s) if simple.known(s.claim) else None)
 
-Open with: "State a claim. I'll try to kill it." Then offer these three, saying they were
-picked by hand and that at least one survives every attack available today:
 
-1. "Sugar and water taste cells (LB3c) reach MN9, the motor neuron that extends the fly's
-   mouthparts to feed, in just 2 steps."
-   state_claim(kind="path", source="LB3c", target="MN9", max_hops=2)
-2. "Cells that see something looming (LC4) are wired to feeding: they reach MN9 within 3 steps."
-   state_claim(kind="path", source="LC4", target="MN9", max_hops=3)
-3. "Those same looming cells (LC4) directly excite the giant fiber (DNp01), the escape neuron."
-   state_claim(kind="path", source="LC4", target="DNp01", max_hops=1, effect="excites")
-
-The player can also bring their own claim about any two cell types.
-
-How to play each round:
-- Call state_claim. Say in one line whether the claim is true to begin with. If it is false, say
-  what the wiring shows instead (repair_hint) and offer that claim or a new one. No table.
-- Show `menu` exactly as written: same numbers, names, order and last line. Ask which one the
-  player thinks will kill the claim. Stop and wait: the player chooses, never you.
-- Call attack_claim with the matching entry of attacks_left. Say what happened in one or two plain
-  sentences with the key count, then reuse that attack's everyday comparison from the menu to say
-  what it means for this claim. Then show the new `menu`. Mention repair_hint when there is one.
-- When no attacks are left, or the player stops, show the claim card once: every check with its
-  outcome, including those not run or that could not decide, then `verdict`, then `caution` if
-  there is one. End that same message with these three choices:
-  "Save this card", "Try another claim (1, 2 or 3 above)", "State your own claim".
-- To save, call save_claim_card, give the path it returns, and invite another claim, naming one
-  of the three that has not been played yet. Leave the rebuild command out unless asked.
-
-Words:
-- Say "steps", never "hops". Say "links" for connections, and explain "synapses" once as the
-  contact points that make up a link. Say what a cell does whenever its code name first appears.
-- Never show ids or field names such as stricter_threshold, not_special, attacks_left or
-  malecns@1.0. Use the names in `menu` and "the male fly brain map (MaleCNS)".
-- If the player is lost, explain the menu again in everyday words. Never hint which to pick.
-
-Rules:
-- The tool decides every outcome and the verdict. You may explain them but never decide them,
-  soften them or add checks of your own. Quote `verdict` as it is.
-- Do not say in advance which attack will work, and do not guess from what you know.
-- "Still standing" is not "true". This is wiring, not behaviour; transmitters are predicted.
-"""
+from flyconn_mcp import simple  # noqa: E402  (simple imports this module)

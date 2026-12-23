@@ -18,7 +18,10 @@ Resume here. Scope and decisions: `PLAN.md`.
 - The default cache's MaleCNS store has no per-transmitter probabilities, the google-fly one has;
   wiring is identical. Redraws differ slightly (DNge062 to MN9: 97 % and 95 %), so cards say which.
 - Hub playtest (newcomer, chaos, researcher; `docs/playtests/`) fixed: thin-evidence rule, "Not
-  settled" verdict, input checks, plain names. Next: the owner plays (Gate A).
+  settled" verdict, input checks, plain names.
+- Outsider retest fixed: a simple version written by code (`simple.py`) is now the default, the
+  expert version is behind "I know this field". Next: first-message test with three strangers,
+  then the owner plays (Gate A).
 
 ## 2026-12-22: PRs merged, compare_across_datasets, flyconn 0.5.1
 

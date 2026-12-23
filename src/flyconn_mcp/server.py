@@ -9,7 +9,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from flyconn_mcp import __version__, claim_page, compare, paths, queries, reviewer
+from flyconn_mcp import __version__, claim_page, compare, paths, queries, reviewer, simple
 from flyconn_mcp.compare import CrossComparison
 from flyconn_mcp.datasets import DatasetCatalogue, catalogue
 from flyconn_mcp.paths import PathSearch
@@ -197,6 +197,15 @@ def attack_claim(
     return reviewer.attack_claim(claim_id, attack)
 
 
+@server.tool(annotations=_QUERY)
+def finish_claim(
+    claim_id: Annotated[str, Field(description="claim_id from state_claim.")],
+) -> ClaimCard:
+    """Reviewer 2, step 3: the final claim card, when the user stops or no attacks are left. Runs
+    the left/right check itself if it was skipped and one side is poorly mapped."""
+    return reviewer.finish_claim(claim_id)
+
+
 @server.tool(
     annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 )
@@ -211,7 +220,7 @@ def save_claim_card(
 @server.prompt(title="Reviewer 2: I'll try to kill your claim")
 def reviewer_2() -> str:
     """State a claim about fly-brain wiring and pick the attacks that might kill it."""
-    return reviewer.PROMPT
+    return simple.PROMPT
 
 
 def main() -> None:

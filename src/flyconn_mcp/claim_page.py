@@ -98,9 +98,9 @@ def _weakness(s: Session, attack: str) -> str:
 def _headline(s: Session) -> tuple[str, str, str]:
     """Title, what to do with the claim, and why, from the computed status."""
     c = s.claim
-    status, _ = reviewer._verdict(s)  # pyright: ignore[reportPrivateUsage]
+    status, _ = reviewer.verdict(s)
     todo = [a for a in reviewer._applicable(c) if a not in s.results]  # pyright: ignore[reportPrivateUsage]
-    by = {k: [a for a, r in s.results.items() if r.outcome == k] for k in OUTCOMES}
+    by = {k: reviewer.by_outcome(s).get(k, []) for k in OUTCOMES}
     unsure = f" Could not decide: {named(by['inconclusive'])}." if by["inconclusive"] else ""
     also = f" Also weakened by: {named(by['weakened'])}." if by["weakened"] else ""
     if status == "false_at_the_start":
@@ -165,7 +165,7 @@ def _fewest(s: Session) -> str:
         tests += [(f"at {k}+ synapses", t) for k, t in r.numbers.items()]
     if (r := s.results.get("other_fly")) and "source_neurons" in r.numbers:
         tests.append((f"in {label(str(r.numbers['dataset']))}", r.numbers))
-    sides = s.results["each_side"].numbers if "each_side" in s.results else s.sides
+    sides = s.results["each_side"].numbers if "each_side" in s.results else {}
     tests += [(f"{k} {who} only", t) for k, t in sides.items()]
     where, t = min(
         tests, key=lambda x: x[1]["source_neurons_with_a_route"] / x[1]["source_neurons"]
@@ -302,6 +302,12 @@ def _cells(s: Session) -> str:
         kind = f" {str(kinds.iloc[0]).replace('_', ' ')}" if len(kinds) else ""
         known = f" ({KNOWN_FOR[t]})" if t in KNOWN_FOR else ""
         out.append(f"{t}: {len(at)}{kind} neuron{'s' if len(at) != 1 else ''}{known}.")
+    maps = {
+        "malecns@1.0": "a wiring map of one male fruit fly's brain and nerve cord",
+        "flywire@783": "a wiring map of one female fruit fly's brain",
+    }
+    if about := maps.get(s.claim.dataset):
+        out.append(f"{label(s.claim.dataset)} is {about}.")
     return " ".join(out)
 
 
@@ -312,8 +318,8 @@ def command(s: Session) -> str:
     if c.effect:
         parts += ["--effect", c.effect]
     parts += ["--dataset", c.dataset, "--min-weight", str(c.min_weight)]
-    if s.results:
-        parts += ["--attacks", ",".join(s.results)]
+    if asked := [a for a in ASKS if a in s.results and a not in s.auto]:
+        parts += ["--attacks", ",".join(asked)]
     return shlex.join(parts)
 
 
@@ -391,18 +397,13 @@ def render(s: Session, today: datetime.date | None = None) -> str:
     title, advice, why = _headline(s)
     e = escape
     not_run = [a for a in reviewer._applicable(c) if a not in s.results]  # pyright: ignore[reportPrivateUsage]
-    rows = [_row(a, r.outcome, _evidence(s, r)) for a, r in s.results.items()]
+    rows = [_row(a, r.outcome, _evidence(s, r)) for a in ASKS if (r := s.results.get(a))]
     rows += [
         _row(
             a,
             "not_run",
             f"<p>{e(ASKS[a])}"
             + (" You can still run this." if s.opening.true else " No use: the claim is false.")
-            + (
-                f" Already visible without it: {e(side_words(c, s.sides))} {e(s.uneven)}"
-                if a == "each_side" and s.uneven
-                else ""
-            )
             + "</p>",
         )
         for a in not_run
@@ -420,10 +421,9 @@ def render(s: Session, today: datetime.date | None = None) -> str:
     foot: list[str] = []
     alternative = ""
     if s.repair:
-        k, other = s.repair
         alternative = (
-            f'<p class="next"><strong>Untested alternative, do not cite yet:</strong> in '
-            f"{e(label(other.dataset))}, counting only {k}+ synapses, {e(other.sentence())}.</p>"
+            f'<p class="next"><strong>{reviewer.ALTERNATIVE}</strong> '
+            f"{e(reviewer.alternative(s))}</p>"
         )
         if s.opening.true:
             foot.append(alternative)
@@ -510,6 +510,7 @@ def _folder(out: Path | None) -> Path:
 def save(s: Session, out: Path | None = None) -> SavedCard:
     """Write the card. An existing different file is never overwritten."""
     folder = _folder(out)
+    reviewer.finish_claim(s.claim.id)
     page = render(s)
     stem = re.sub(r"[^A-Za-z0-9]+", "-", f"{s.claim.source}-{s.claim.target}-{s.claim.id}")
     path, n = folder / f"{stem}.html", 1
@@ -568,6 +569,7 @@ def rerun(argv: list[str]) -> None:
         card = reviewer.state_claim(claim)
         for name in wanted if card.opening.true else []:
             card = reviewer.attack_claim(card.claim_id, name)  # pyright: ignore[reportArgumentType]
+        card = reviewer.finish_claim(card.claim_id)
         saved = save(reviewer.open_session(card.claim_id), out)
     except reviewer.ToolError as exc:
         p.exit(1, f"{exc}\n")

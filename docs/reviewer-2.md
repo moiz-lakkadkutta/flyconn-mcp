@@ -4,14 +4,24 @@
 
 **Hook:** "State a claim. I'll try to kill it."
 
-## What the player does
+## Two depths
 
-1. States a claim about wiring, or picks one of three suggested ones.
-2. Sees whether it holds at all, then a menu of attacks. Guesses which one will kill it.
-3. Picks an attack. The tool runs it and updates the claim card. Picks another, or rewrites the claim.
+- **Simple (default).** For someone with no science. Every message comes from code
+  (`simple.py`, the card's `say` field) and the assistant sends it unchanged: no cell codes, no lab
+  words, a reason to care before the first choice, one sentence of what was learned at the end.
+  It covers path claims between cells that have an everyday name.
+- **Expert ("I know this field").** Real cell names, thresholds, counts, and the player's own
+  claims: "A reaches B within N steps", "A is among B's top K inputs", "B is among A's top K
+  outputs", each with an optional "and excites / inhibits it".
 
-Claims it accepts: "A reaches B within N steps", "A is among B's top K inputs", "B is among A's
-top K outputs"; each can add "and excites / inhibits it".
+In both, the player picks a claim, picks attacks, and gets a card. An attack keeps its number for
+the whole game (1 stronger links, 2 other fly, 3 both sides, 4 crowd, 5 on or off).
+
+A nearby claim that the wiring supports is always worded as untested, by code, in the simple game,
+the expert game and on the card.
+
+When one side of the target is far less completely mapped, `finish_claim` runs the left/right
+check itself if the player skipped it. "Not run" therefore never comes with a result.
 
 ## Attacks and the rules that decide them
 
@@ -111,7 +121,7 @@ that were not run, which also carry an empty box and the words "Not run".
 
 Reports: `docs/playtests/`. The verdict no longer supports a claim with thin or undecided
 evidence; impossible settings and unusable folders are refused before any work; synapse counts
-say what they count; uneven sides are shown even when that check was not run; the game and the
+say what they count; the game and the
 card use the same plain check names, "steps", and one everyday comparison per attack.
 
 Known and left alone: the two flies use the same 5-synapse line although they were traced

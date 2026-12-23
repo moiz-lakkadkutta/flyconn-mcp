@@ -31,15 +31,16 @@ comparisons; `list_datasets` reports sizes and what is cached.
 | `neuron_partners` | Top upstream / downstream partner types of a cell type: synapses, share of input/output, signed synapses; `min_weight` threshold (default 5) |
 | `find_paths` | Paths (≤4 hops) from one cell type to another, grouped by type sequence: strength (product of input fractions), net sign, and stability across synapse thresholds (1×, 2×, 4× `min_weight`) and 100 NT-sign samples. Refuses searches over 300,000 paths rather than ranking a cut-off list |
 | `compare_across_datasets` | One cell type's input or output partner profile in two connectomes (default MaleCNS vs FlyWire 783, names matched through the published cross-reference, e.g. MN9 = CB0701), tested against left/right variability: similarity, permutation p-value, graded verdict, partner types that differ most |
-| `state_claim`, `attack_claim`, `save_claim_card` | Reviewer 2 (below): state a claim about wiring, then pick attacks that might kill it; code decides every outcome |
+| `state_claim`, `attack_claim`, `finish_claim`, `save_claim_card` | Reviewer 2 (below): state a claim about wiring, then pick attacks that might kill it; code decides every outcome |
 
 Every query result includes `provenance`: dataset@version, the store's converter and build
 date, flyconn and flyconn-mcp versions, every parameter, the threshold and the sign policy.
 
 ### Reviewer 2: "State a claim. I'll try to kill it."
 
-In Claude Code, type `/mcp__flyconn__reviewer_2`. Pick a suggested claim or bring your own
-("A reaches B within N steps", "A is B's top input"), then choose the attack: a stricter synapse
+In Claude Code, type `/mcp__flyconn__reviewer_2`. It starts in everyday words; say "I know this
+field" for real cell names, thresholds and your own claims ("A reaches B within N steps", "A is
+B's top input"). Pick a claim, then choose the attack: a stricter synapse
 threshold, redrawn transmitter guesses, another fly, each side of the brain apart, or the crowd
 (could any neuron type say this?). You get a claim card with each check held, weakened, broke,
 not special, inconclusive or **not run**. Rules and limits: `docs/reviewer-2.md`.

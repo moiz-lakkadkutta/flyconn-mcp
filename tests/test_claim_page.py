@@ -129,11 +129,15 @@ def test_card_explains_cells_effect_and_limits(flies: Path) -> None:  # noqa: F8
     assert "predicted effect is the opposite" in wrong
 
 
-def test_uneven_sides_show_even_when_not_attacked(cache: Path) -> None:
+def test_not_run_never_comes_with_a_result(cache: Path, tmp_path: Path) -> None:
     build("malecns@1.0", [(0, 2, 50), (2, 3, 400), (5, 4, 40)], {})
-    text = words(claim_page.render(run(Claim(kind="path", source="SRC", target="TGT", max_hops=2))))
-    assert "Right TGT: 0 of 2 source neurons connect" in text
-    assert "Fewest neurons in any test: 0 of 2 source neurons (right TGT only)" in text
+    claim = Claim(kind="path", source="SRC", target="TGT", max_hops=2)
+    assert "Right TGT" not in words(claim_page.render(run(claim)))
+    saved = claim_page.save(reviewer.open_session(claim.id), tmp_path / "c")  # runs the check
+    html = Path(saved.path).read_text()
+    assert "Both sides Weakened" in words(html) and "Right TGT: 0 of 2" in words(html)
+    claim_page.rerun([*shlex.split(saved.rerun)[4:], "--out", str(tmp_path / "c")])
+    assert [p.read_text() for p in (tmp_path / "c").iterdir()] == [html]
 
 
 CARD = ["path", "THIN", "TGT", "--max-hops", "1"]

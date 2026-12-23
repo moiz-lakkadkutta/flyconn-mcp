@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from flyconn.data.registry import get_dataset
 
-from flyconn_mcp import reviewer
+from flyconn_mcp import reviewer, simple
 from flyconn_mcp.datasets import cached_level
 from flyconn_mcp.reviewer import Claim, ClaimCard
 
@@ -56,5 +58,38 @@ def test_thin_or_undecided_evidence_is_not_still_standing() -> None:
 
 def test_uneven_target_is_stated_with_what_was_counted() -> None:
     card = reviewer.state_claim(Claim(kind="path", source="LC4", target="MN9", max_hops=3))
-    assert card.caution is not None and "Right MN9: 0 of 126" in card.caution
+    assert card.caution is not None
     assert "386 input synapses in connections of 5 or more (556 in all)" in card.caution
+    done = reviewer.finish_claim(card.claim_id)
+    assert "right: FALSE (0 of 126" in next(
+        c.headline for c in done.checks if c.attack == "each_side"
+    )
+
+
+JARGON = re.compile(
+    r"LB3|LC4|MN9|DNp01|CB0701|MaleCNS|FlyWire|giant fib|looming|excitat|inhibit|redraw|neuron|"
+    r"synap|transmitter|threshold|hops|_|@",
+    re.IGNORECASE,
+)
+
+
+def test_simple_version_has_no_codes_or_jargon() -> None:
+    """Every message of all three suggested claims, for every attack."""
+    assert not JARGON.search(simple.FIRST) and "fruit fly's brain" in simple.FIRST
+    for claim in (
+        Claim(kind="path", source="LB3c", target="MN9", max_hops=2),
+        Claim(kind="path", source="LC4", target="MN9", max_hops=3),
+        Claim(kind="path", source="LC4", target="DNp01", max_hops=1, effect="excites"),
+    ):
+        card = reviewer.state_claim(claim)
+        said = [card.say, reviewer.finish_claim(card.claim_id).say]
+        card = reviewer.state_claim(claim)
+        for attack in list(card.attacks_left):
+            said.append(reviewer.attack_claim(card.claim_id, attack).say)  # pyright: ignore[reportArgumentType]
+        said.append(reviewer.finish_claim(card.claim_id).say)
+        for text in said:
+            assert text and not JARGON.search(text), text
+            print(text, "\n=====")
+        assert "What you learned:" in (said[-1] or "")
+        if claim.source == "LB3c":
+            assert "Untested idea, not a finding" in (said[-1] or "")

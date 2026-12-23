@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ from conftest import write_store
 from flyconn.testing import synthetic_connectome
 from mcp import Client
 
+from flyconn_mcp import simple
 from flyconn_mcp.reviewer import Claim
 from flyconn_mcp.server import server
 
@@ -143,6 +146,7 @@ async def test_false_claim_is_dead_on_arrival(flies: Path) -> None:
     assert card["status"] == "false_at_the_start"
     assert card["attacks_left"] == []
     assert "2 steps" in card["repair_hint"]
+    assert card["repair_hint"].startswith("Untested alternative, do not cite yet:")
 
 
 async def test_wrong_sign_is_false_at_the_start(flies: Path) -> None:
@@ -196,8 +200,14 @@ async def test_prompt_offers_three_claims_and_forbids_own_verdicts() -> None:
     async with Client(server) as client:
         prompts = (await client.list_prompts()).prompts
         assert "reviewer_2" in {p.name for p in prompts}
-        text = str((await client.get_prompt("reviewer_2")).messages[0].content)
+        text = getattr((await client.get_prompt("reviewer_2")).messages[0].content, "text", "")
     assert "LC4" in text and "LB3c" in text and "never decide" in text
+    assert simple.FIRST in text
+
+
+@pytest.mark.parametrize("module", ["simple", "reviewer", "claim_page"])
+def test_modules_import_in_any_order(module: str) -> None:
+    subprocess.run([sys.executable, "-c", f"import flyconn_mcp.{module}"], check=True)
 
 
 async def test_uneven_reconstruction_is_flagged(cache: Path) -> None:
@@ -249,15 +259,30 @@ async def test_an_inconclusive_check_leaves_the_claim_not_settled(cache: Path) -
 async def test_menu_is_ready_to_show(flies: Path) -> None:
     card = await attack(SOLID, "each_side")
     assert len(card["menu"]) == len(card["attacks_left"]) + 1 and "stop" in card["menu"][-1]
-    assert [m[:2] for m in card["menu"][:-1]] == ["1.", "2.", "3.", "4."]
+    # 3 was used; the others keep their numbers
+    assert [m[:2] for m in card["menu"][:-1]] == ["1.", "2.", "4.", "5."]
     assert not any("_" in m or "hop" in m for m in card["menu"])
 
 
-async def test_uneven_target_is_a_caution_before_any_attack(cache: Path) -> None:
+async def finish(claim: dict[str, Any], *attacks: str) -> dict[str, Any]:
+    async with Client(server) as client:
+        out = await call(client, "state_claim", **claim)
+        for name in attacks:
+            await call(client, "attack_claim", claim_id=out["claim_id"], attack=name)
+        return await call(client, "finish_claim", claim_id=out["claim_id"])
+
+
+async def test_uneven_target_gets_the_side_check_before_the_final_card(cache: Path) -> None:
     build("malecns@1.0", [(0, 2, 50), (2, 3, 400), (5, 4, 40), (6, 4, 3)], {})
-    card = await attack({**SOLID, "effect": None})
-    assert "Right TGT: 0 of 2 source neurons" in card["caution"]
-    assert "40 input synapses in connections of 5 or more (43 in all)" in card["caution"]
+    claim = {**SOLID, "effect": None}
+    started = await attack(claim)
+    assert "40 input synapses in connections of 5 or more (43 in all)" in started["caution"]
+    assert "source neurons" not in started["caution"]  # no left/right result before it is run
+    assert outcome(await finish(claim, "the_crowd"), "each_side") == "weakened"
+
+
+async def test_even_target_keeps_skipped_checks_not_run(flies: Path) -> None:
+    assert outcome(await finish(SOLID, "the_crowd"), "each_side") == "not_run"
 
 
 @pytest.mark.parametrize("bad", [{"top_k": 0}, {"top_k": -5}, {"max_hops": 0}, {"min_weight": 1}])
