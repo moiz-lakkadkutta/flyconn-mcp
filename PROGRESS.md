@@ -14,14 +14,16 @@ Resume here. Scope and decisions: `PLAN.md`.
 - Local only, not pushed. **Waiting at Gate A: the owner plays it.** Next: a saved claim card with
   a one-command rerun, then a reviewer pass, then Gate B.
 - Claim card "A+" built (the owner's pick, relayed by the hub): `save_claim_card` and
-  `flyconn-mcp card ...`. 
+  `flyconn-mcp card ...`.
 - The default cache's MaleCNS store has no per-transmitter probabilities, the google-fly one has;
   wiring is identical. Redraws differ slightly (DNge062 to MN9: 97 % and 95 %), so cards say which.
 - Hub playtest (newcomer, chaos, researcher; `docs/playtests/`) fixed: thin-evidence rule, "Not
   settled" verdict, input checks, plain names.
 - Outsider retest fixed: a simple version written by code (`simple.py`) is now the default, the
-  expert version is behind "I know this field". Next: first-message test with three strangers,
-  then the owner plays (Gate A).
+  expert version is behind "I know this field".
+- Round 3 fixed: left/right counts are written as parts of one number, pass marks come with every
+  result, the next claims have a hook, the card has a plain-words paragraph. Next: retest, then
+  the owner plays (Gate A).
 
 ## 2026-12-22: PRs merged, compare_across_datasets, flyconn 0.5.1
 

@@ -47,6 +47,15 @@ as held.
 - It cannot fire for a type of 10 neurons or fewer, because one neuron is already 1 in 10. So
   every card also prints the smallest count found in any test, whatever its size.
 
+**Counting the two sides.** The left and right counts are parts of one number, the source neurons
+that connect at all, so they are never shown as two scores out of every neuron. In MaleCNS all 71
+left LC4 neurons connect to the left DNp01, all 55 right ones to the right, and none cross. For
+LB3c and LC4 to MN9, every neuron that connects reaches the left MN9 only. The 1 in 10 line for
+this check still uses all source neurons on each side, which is stricter for cells that keep to
+their own side; the rule was not changed with the wording.
+
+**Pass marks.** Each check carries its own `pass_mark` in the tool output, shown with the result.
+
 **Verdict.** The worst outcome decides: broke, then not special, then weakened, then
 inconclusive. One inconclusive check makes the claim "Not settled". "Still standing" needs every
 check that was run to have held, and its headline counts the checks nobody can run yet.

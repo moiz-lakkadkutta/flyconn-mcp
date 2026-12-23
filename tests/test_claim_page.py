@@ -114,7 +114,7 @@ def test_thin_evidence_shows_its_count_on_the_card(cache: Path) -> None:
     many(cache, 25, 1)
     text = words(claim_page.render(run(Claim(**MANY_CLAIM), "stricter_threshold", "other_fly")))  # type: ignore[arg-type]
     assert "Weakened, not killed" in text
-    assert "Fewest neurons in any test: 1 of 25 source neurons (in FlyWire 783)" in text
+    assert "Weakest count in any check: 1 of 25 MANY neurons connect (in FlyWire 783)" in text
     assert "conventions" in text and "1 in 10" in text
 
 
@@ -135,7 +135,7 @@ def test_not_run_never_comes_with_a_result(cache: Path, tmp_path: Path) -> None:
     assert "Right TGT" not in words(claim_page.render(run(claim)))
     saved = claim_page.save(reviewer.open_session(claim.id), tmp_path / "c")  # runs the check
     html = Path(saved.path).read_text()
-    assert "Both sides Weakened" in words(html) and "Right TGT: 0 of 2" in words(html)
+    assert "Both sides Weakened" in words(html) and "None connect to the right TGT." in words(html)
     claim_page.rerun([*shlex.split(saved.rerun)[4:], "--out", str(tmp_path / "c")])
     assert [p.read_text() for p in (tmp_path / "c").iterdir()] == [html]
 

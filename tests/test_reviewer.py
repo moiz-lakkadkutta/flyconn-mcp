@@ -13,7 +13,7 @@ from conftest import write_store
 from flyconn.testing import synthetic_connectome
 from mcp import Client
 
-from flyconn_mcp import simple
+from flyconn_mcp import reviewer, simple
 from flyconn_mcp.reviewer import Claim
 from flyconn_mcp.server import server
 
@@ -294,3 +294,46 @@ def test_impossible_settings_are_rejected(bad: dict[str, int]) -> None:
 def test_an_unused_setting_does_not_change_the_id() -> None:
     a = Claim(kind="top_input", source="A", target="B")
     assert a.id == Claim(kind="top_input", source="A", target="B", max_hops=2).id
+
+
+def _split(left: int, right: int, own: tuple[int, int] | None, n: int, connected: int) -> str:
+    sides = {
+        side: {
+            "source_neurons_with_a_route": k,
+            "source_neurons": n,
+            "same_side_connected": k if own else 0,
+            "same_side_total": own[i] if own else 0,
+        }
+        for i, (side, k) in enumerate((("left", left), ("right", right)))
+    }
+    return reviewer.side_split(sides, connected, "cells", "TGT")
+
+
+def test_side_split_says_what_the_two_numbers_are() -> None:
+    assert _split(71, 55, (71, 55), 126, 126) == (
+        "All 126 cells connect, each to its own side: all 71 on the left to the left TGT, and "
+        "all 55 on the right to the right TGT."
+    )
+    assert "14 of the 143 on the left" in _split(14, 32, (143, 142), 285, 46)
+    assert _split(11, 0, None, 23, 11) == (
+        "11 of the 23 cells connect, and only to the left TGT. None connect to the right TGT."
+    )
+    # Overlapping sides: 15 + 18 is more than the 19 that connect, so say how many do both.
+    assert _split(15, 18, None, 23, 19) == (
+        "19 of the 23 cells connect: 1 only to the left TGT, 4 only to the right TGT, and 14 to "
+        "both."
+    )
+    assert _split(0, 0, None, 23, 0) == "None of the 23 cells connect to either side."
+
+
+async def test_every_check_carries_its_pass_mark(flies: Path) -> None:
+    card = await attack(SOLID, "each_side")
+    marks = {c["attack"]: c["pass_mark"] for c in card["checks"]}
+    assert all(marks[a] for a in reviewer.ASKS)
+    assert "1 in 10" in card["latest"]["pass_mark"]
+
+
+def test_simple_prompt_forbids_reading_source_and_hooks_do_not_spoil() -> None:
+    assert "Never open files" in simple.PROMPT and "parts of one group" in simple.PROMPT
+    for hook in simple.HOOKS.values():
+        assert not any(x in hook.lower() for x in ("held", "broke", "weak", "special", "survive"))

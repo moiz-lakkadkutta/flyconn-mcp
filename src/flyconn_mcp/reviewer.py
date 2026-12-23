@@ -79,6 +79,17 @@ ASKS: dict[str, str] = {
     f"predictions are redrawn {N_SIGN_DRAWS} times?",
 }
 NUMBER = {a: i for i, a in enumerate(ASKS, 1)}  # an attack keeps its number all game
+_FEW = f"{1 / THIN_SHARE:.0f}"
+PASS_MARKS: dict[str, str] = {
+    "stricter_threshold": f"at least 1 in {_FEW} of the cells must still connect at both levels, "
+    "2 and 4 times as many contact points per link",
+    "other_fly": f"at least 1 in {_FEW} of the same cells must connect in the second fly too",
+    "each_side": f"at least 1 in {_FEW} of the cells must connect to the left side, and at least "
+    f"1 in {_FEW} to the right side",
+    "the_crowd": f"no more than {CROWD_HELD * 100:.0f} in 100 similar kinds of cell may connect "
+    f"as strongly; above {CROWD_WEAKENED * 100:.0f} in 100 the claim is not special",
+    "sign_guesses": f"at least {SIGN_HELD * 100:.0f} in 100 forecasts must agree",
+}
 NOT_AVAILABLE: dict[str, str] = {
     "silencing_simulation": "Not available yet: would silence neurons in a simulated brain.",
     "rewired_brain": "Not available yet: would repeat a simulation in brains with shuffled wiring.",
@@ -402,6 +413,9 @@ class Check(BaseModel):
     attack: str
     outcome: Outcome
     headline: str = Field(description="What was found, or why it was not run.")
+    pass_mark: str = Field(
+        default="", description="What this check needs to count as held. A convention we chose."
+    )
     numbers: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -520,7 +534,8 @@ def _card(s: Session, latest: Check | None, say: str | None = None) -> ClaimCard
     c = s.claim
     status, text = verdict(s)
     checks = [
-        s.results.get(a) or Check(attack=a, outcome="not_run", headline=ASKS[a])
+        s.results.get(a)
+        or Check(attack=a, outcome="not_run", headline=ASKS[a], pass_mark=PASS_MARKS[a])
         for a in _applicable(c)
     ] + [Check(attack=a, outcome="not_run", headline=t) for a, t in NOT_AVAILABLE.items()]
     left = attacks_left(s)
@@ -673,7 +688,65 @@ def _other_fly(s: Session, w: Wiring) -> Check:
     )
 
 
-def side_words(c: Claim, sides: dict[str, dict[str, Any]]) -> str:
+def of_all(k: int, n: int, what: str = "") -> str:
+    """ "all 126 cells", "none of the 23 cells", "11 of the 23 cells"."""
+    text = f"all {n}" if k == n else f"none of the {n}" if k == 0 else f"{k} of the {n}"
+    return f"{text} {what}".rstrip()
+
+
+def own_sides(sides: dict[str, dict[str, Any]]) -> bool:
+    """Every source neuron has a side, and only same-side ones connect, on both sides."""
+    return all(
+        t["same_side_connected"] == t["source_neurons_with_a_route"] > 0 for t in sides.values()
+    ) and all(
+        sum(x["same_side_total"] for x in sides.values()) == t["source_neurons"]
+        for t in sides.values()
+    )
+
+
+def side_split(sides: dict[str, dict[str, Any]], connected: int, src: str, tgt: str) -> str:
+    """How the connected source neurons divide over left and right targets (path claims).
+
+    ``connected`` is how many reach any target. The two side counts are parts of that number, so
+    they are never written as if each were a separate score out of all neurons.
+    """
+    left, right = (sides[k]["source_neurons_with_a_route"] for k in ("left", "right"))
+    who = of_all(connected, sides["left"]["source_neurons"], src)
+    who = who[0].upper() + who[1:]
+    if not connected:
+        return f"{who} connect to either side."
+    if not (left and right):
+        full, empty = ("left", "right") if left else ("right", "left")
+        return f"{who} connect, and only to the {full} {tgt}. None connect to the {empty} {tgt}."
+    if own_sides(sides):
+        ll = of_all(left, sides["left"]["same_side_total"])
+        rr = of_all(right, sides["right"]["same_side_total"])
+        return (
+            f"{who} connect, each to its own side: {ll} on the left to the left {tgt}, and {rr} "
+            f"on the right to the right {tgt}."
+        )
+    both = left + right - connected
+    return (
+        f"{who} connect: {left - both} only to the left {tgt}, {right - both} only to the right "
+        f"{tgt}, and {both} to both."
+    )
+
+
+def side_words(c: Claim, sides: dict[str, dict[str, Any]], opening: Test) -> str:
+    if c.kind == "path":
+        connected = opening.numbers["source_neurons_with_a_route"]
+        text = side_split(sides, connected, f"{c.source} neurons", c.target)
+        counts = [f"{k} {t['synapses']:,}" for k, t in sides.items() if t.get("synapses")]
+        if counts:
+            text += f" Synapses: {', '.join(counts)}."
+        signs = [
+            f"{'excitatory' if t['net_signed'] > 0 else 'inhibitory'} on the {k}"
+            for k, t in sides.items()
+            if t.get("net_signed")
+        ]
+        if signs:
+            text += f" Net effect (predicted transmitter): {', '.join(signs)}."
+        return text
     who = c.source if c.kind == "top_output" else c.target
     return " ".join(f"{k.capitalize()} {who}: {found_words(c.kind, t)}." for k, t in sides.items())
 
@@ -727,9 +800,16 @@ def _each_side(s: Session, w: Wiring) -> Check:
                 outcome="inconclusive",
                 headline=f"No {side} neurons to test, so the two halves cannot be compared.",
             )
+    src, _ = _ends(w, c)
     tests = _side_tests(c, w)
     who = c.source if c.kind == "top_output" else c.target
-    said = "; ".join(f"{k}: {'true' if t.true else 'FALSE'} ({t.text})" for k, t in tests.items())
+    numbers = {k: {"true": t.true, **t.numbers} for k, t in tests.items()}
+    if c.kind == "path":
+        for side, half in _halves(c, w).items():
+            same = src[w.sides[src] == side]
+            hit = strengths(w, half, c.max_hops, c.min_weight)[same] > 0
+            numbers[side] |= {"same_side_connected": int(hit.sum()), "same_side_total": len(same)}
+    said = "; ".join(f"{k}: {'true' if t.true else 'FALSE'}" for k, t in tests.items())
     n = sum(t.true for t in tests.values())
     return Check(
         attack="each_side",
@@ -738,9 +818,10 @@ def _each_side(s: Session, w: Wiring) -> Check:
         else "held"
         if all(t.solid for t in tests.values())
         else "weakened",
-        headline=f"Testing the {who} neurons of each side apart, {said}."
+        headline=f"Testing the {who} neurons of each side apart, {said}. "
+        + side_words(c, numbers, s.opening)
         + (f" Caution: {s.uneven}" if s.uneven else ""),
-        numbers={k: {"true": t.true, **t.numbers} for k, t in tests.items()},
+        numbers=numbers,
     )
 
 
@@ -849,6 +930,11 @@ def open_session(claim_id: str) -> Session:
     return s
 
 
+def tried_pairs() -> set[tuple[str, str]]:
+    """Source and target of every claim attacked since the server started."""
+    return {(s.claim.source, s.claim.target) for s in _sessions.values() if s.results}
+
+
 def attack_claim(claim_id: str, attack: Attack) -> ClaimCard:
     s = open_session(claim_id)
     if not s.opening.true:
@@ -869,6 +955,7 @@ def attack_claim(claim_id: str, attack: Attack) -> ClaimCard:
         raise ToolError(f"{attack} does not apply: {why}. {options}")
     w = load(s.claim.dataset)
     result = _RUN[attack](s, w)
+    result.pass_mark = PASS_MARKS[attack]
     s.results[attack] = result
     if attack == "stricter_threshold" and result.outcome == "broke":
         s.repair = _repair(s.claim, w, 2 * s.claim.min_weight)
@@ -881,6 +968,7 @@ def finish_claim(claim_id: str) -> ClaimCard:
     s = open_session(claim_id)
     if s.uneven and "each_side" not in s.results:
         s.results["each_side"] = _each_side(s, load(s.claim.dataset))
+        s.results["each_side"].pass_mark = PASS_MARKS["each_side"]
         s.auto.append("each_side")
     return _card(s, None, simple.final(s) if simple.known(s.claim) else None)
 

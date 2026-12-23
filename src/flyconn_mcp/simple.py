@@ -18,10 +18,10 @@ CELLS = {
     "DNp01": "jump cells",
 }
 CLAIMS = {
-    ("LB3c", "MN9"): "A. The cells that taste sugar and water are just two steps away from the "
+    ("LB3c", "MN9"): "A. The cells that taste sugar and water are just two links away from the "
     "cells that push the fly's mouth out to eat.",
     ("LC4", "MN9"): "B. The cells that spot something rushing at the fly are wired to the cells "
-    "that push its mouth out to eat, within three steps.",
+    "that push its mouth out to eat, within three links.",
     ("LC4", "DNp01"): "C. The cells that spot something rushing at the fly connect straight to "
     "the cells that make it jump away, and switch them on.",
 }
@@ -41,11 +41,20 @@ FIRST = (
     + "\n".join(CLAIMS.values())
     + "\n\nI know this field: use real cell names"
 )
+# What makes each claim worth a try next. Must not hint at how it ends.
+HOOKS = {
+    ("LB3c", "MN9"): "This one leans on a small team: 23 cells, against 126 in the other two.",
+    ("LC4", "MN9"): "This is the odd pair: why would cells that watch for danger be wired to "
+    "eating at all?",
+    ("LC4", "DNp01"): "This is the boldest: no cells in between, and it says what the wire does, "
+    "not just that it is there. It also faces a fifth test the others don't.",
+}
 NAMES = {**r.NAMES, "sign_guesses": "On or off"}
 ASKS = {
     "stricter_threshold": "Two towns look connected on a map. Are they still, if you erase the "
     "footpaths and keep the main roads?",
-    "other_fly": "This map is one fly. Does a second fly have the same wires?",
+    "other_fly": "This map is one fly. Is a second fly wired the same, like two houses built from "
+    "one plan?",
     "each_side": "A brain has a left and a right half. One car headlight works: does the other?",
     "the_crowd": "A horoscope can fit you and nearly everyone else. Could most cells say this too?",
     "sign_guesses": "Whether a cell switches others on or off is a computer's forecast. Would "
@@ -74,11 +83,11 @@ def _names(attacks: list[str]) -> str:
 
 
 def _steps(c: r.Claim) -> str:
-    return "directly" if c.max_hops == 1 else f"within {c.max_hops} steps"
+    return "directly" if c.max_hops == 1 else f"within {c.max_hops} links"
 
 
-def _count(t: dict[str, Any]) -> str:
-    return f"{t['source_neurons_with_a_route']} of {t['source_neurons']}"
+def _count(t: dict[str, Any], what: str = "") -> str:
+    return r.of_all(t["source_neurons_with_a_route"], t["source_neurons"], what)
 
 
 def alternative(s: r.Session) -> str:
@@ -111,7 +120,7 @@ def result(s: r.Session, check: r.Check) -> str:
         roads = "main roads" if check.outcome == "broke" else "biggest roads"
         text = (
             f"Keep only the {roads} (links with many contact points between cells) and "
-            f"{_count(t)} {src} still get through to the {tgt}."
+            f"{_count(t, src)} still connect to the {tgt}."
         )
         if not t["true"] and t["source_neurons_with_a_route"]:
             text += " But the forecast effect is no longer the one claimed."
@@ -121,18 +130,19 @@ def result(s: r.Session, check: r.Check) -> str:
         elif check.outcome == "inconclusive":
             text = (
                 f"The second fly's map lumps these cells in with others. In that bigger group, "
-                f"{_count(n)} get through, but we can't tell whether they are the same cells."
+                f"{_count(n)} connect, but we can't tell whether they are the same cells."
             )
         else:
-            text = f"In a second fly, {_count(n)} {src} get through to the {tgt}."
+            text = f"In a second fly, {_count(n, src)} connect to the {tgt}."
     elif check.attack == "each_side":
         if not n:
             text = "One half of the map has no such cells to test."
         else:
-            text = (
-                f"{_count(n['left'])} {src} get through to the left {tgt}, and "
-                f"{_count(n['right'])} to the right ones."
-            )
+            connected = s.opening.numbers["source_neurons_with_a_route"]
+            text = r.side_split(n, connected, src, tgt)
+            for side, t in n.items():
+                if t["source_neurons_with_a_route"] and not t["true"]:
+                    text += f" But on the {side} the forecast effect is not the one claimed."
             if s.uneven:
                 text += (
                     " One side is mapped much less completely, so this could be a hole in the "
@@ -145,7 +155,7 @@ def result(s: r.Session, check: r.Check) -> str:
             text = (
                 f"We looked at {n['peer_types']} similar kinds of cell. "
                 f"{n['share_at_least_as_strong']:.0%} of them connect to the {tgt} at least "
-                "this strongly. "
+                "this strongly, meaning they supply as big a share of what those cells receive. "
             )
             text += {
                 "held": "So this is no horoscope that fits everyone.",
@@ -159,6 +169,11 @@ def result(s: r.Session, check: r.Check) -> str:
             f"the {src} still switch the {tgt} {verb}."
         )
     return f"{NAMES[check.attack]}: {lead} {text}"
+
+
+def scored(s: r.Session, check: r.Check) -> str:
+    """A result with its pass mark, so nobody has to ask why it held or not."""
+    return f"{result(s, check)}\nPass mark (we chose it): {check.pass_mark}."
 
 
 def menu(s: r.Session) -> str:
@@ -179,18 +194,18 @@ def opening(s: r.Session) -> str:
     claim = f"The claim: the {src} reach the {tgt} {_steps(c)}{roads}"
     claim += f", and switch them {'on' if c.effect == 'excites' else 'off'}." if c.effect else "."
     if not s.opening.true:
-        text = f"The map says no: {_count(t)} {src} get through that way."
+        text = f"The map says no: {_count(t, src)} connect that way."
         if t["source_neurons_with_a_route"]:
             text = "The wires are there, but the forecast effect is the opposite."
         return "\n\n".join(x for x in (claim, text, alternative(s)) if x)
-    good = f"On the map it is true so far: {_count(t)} {src} get through."
+    good = f"Before any test, the map agrees: {_count(t, src)} connect to the {tgt} this way."
     return "\n\n".join(x for x in (claim, WHY.get(pair, ""), good, menu(s)) if x)
 
 
 def after_attack(s: r.Session, check: r.Check) -> str:
     idea = alternative(s) if check.attack == "stricter_threshold" else ""
     end = menu(s) or "That was the last check we can run."
-    return "\n\n".join(x for x in (result(s, check), idea, end) if x)
+    return "\n\n".join(x for x in (scored(s, check), idea, end) if x)
 
 
 def _verdict(s: r.Session) -> tuple[str, str]:
@@ -217,28 +232,43 @@ def _verdict(s: r.Session) -> tuple[str, str]:
 
 
 def final(s: r.Session) -> str:
-    c = s.claim
     text, lesson = _verdict(s)
     lines = [f"- {result(s, x)}" for x in s.results.values()]
     if s.auto:
-        lines[-1] += " (The game ran this one itself, because one side is poorly mapped.)"
+        both = s.results["each_side"]
+        lines[-1] = (
+            f"- {scored(s, both)} The game ran this one itself, because one side is poorly mapped."
+        )
     skipped = [NAMES[a].lower() for a in r.attacks_left(s)]
-    skipped += ["switching the cells off in a simulated brain", "trying it in shuffled brains"]
-    others = [v for k, v in CLAIMS.items() if k != (c.source, c.target)]
     return "\n\n".join(
         x
         for x in (
             f"How the claim did: {text}",
             "\n".join(lines),
-            f"Not checked: {'; '.join(skipped)}. The last two can't be done here yet.",
+            f"Not checked, because you skipped it: {', '.join(skipped)}." if skipped else "",
+            "Not checked, because this game can't do it yet: switching these cells off in a "
+            "simulated brain, and comparing with brains whose wires are shuffled at random.",
             alternative(s),
             f"What you learned: {LEARNED[lesson]}",
-            "Say save to keep a one-page copy (it uses the scientific names), or try to break "
-            "another one:",
-            "\n".join(others),
+            "Say save to keep a one-page copy (it uses the scientific names).",
+            invitation(s),
         )
         if x
     )
+
+
+def invitation(s: r.Session) -> str:
+    """The claims not tried yet, each with a reason to try it."""
+    here = (s.claim.source, s.claim.target)
+    tried = r.tried_pairs() | {here}
+    left = [k for k in CLAIMS if k not in tried]
+    if not left:
+        return (
+            "You have tried all three. Pick A, B or C to go again with other tests, or say "
+            "I know this field to bring your own claim."
+        )
+    start = "Next one? With every test run, the three claims do not all end the same way."
+    return "\n".join([start, *(f"{CLAIMS[k]} {HOOKS[k]}" for k in left)])
 
 
 PROMPT = f"""\
@@ -262,11 +292,19 @@ SIMPLE VERSION (everyone else)
   5 sign_guesses. The numbers never change. Call attack_claim.
 - "stop", or no attacks left: call finish_claim and send its `say`. After the last attack, send
   that attack's result and the finish_claim text together.
-- "save": call save_claim_card. Reply with the path in one line, then ask which claim they want
-  to try to break next. Leave the rebuild command out.
+- "save": call save_claim_card and send its `say`.
 - If the player asks something, answer in two or three everyday sentences, then repeat the last
   question. Never use cell codes, dataset names or lab words (synapse, neuron, transmitter,
   excitatory, looming, giant fiber, threshold). Say cells, links, contact points, on and off.
+- Answer only from the tool results and these facts. Never open files, search or read source code.
+  A link: one cell touching the next at 5 or more contact points. "Connect": a chain of links
+  leads there, no longer than the claim says. Pass marks: each result has its own (`pass_mark`);
+  we chose them as round numbers, nature did not, and 1 in 10 is a low bar. The claim counts as
+  true to begin with if even one cell connects. "As strongly": supplying as big a share of what
+  the receiving cells get. Left and right counts are parts of one group: say "71 on the left and
+  55 on the right, together all 126", never "71 of 126" or "55 of 126". Forecast: a computer's
+  prediction of whether a cell switches others on or off. Shuffled brains: the same cells with
+  their wires mixed up at random, to see what luck does.
 - If they want to make their own claim, ask which cells they mean, and say this needs real cell
   names, so it is played in the expert version.
 
@@ -276,7 +314,7 @@ EXPERT VERSION (only after they ask for it)
   each can add "and excites / inhibits it". Say they were picked by hand and that at least one
   survives every attack available today.
 - Ignore `say`. Report `opening`, then show `menu` exactly as written, numbers included. After an
-  attack give the headline of `latest` with its numbers, then the new `menu`.
+  attack give the headline of `latest` with its numbers and `pass_mark`, then the new `menu`.
 - At the end call finish_claim and show every check with its outcome, including those not run,
   then `verdict`, `caution`, one sentence on what this claim's result teaches, and an invitation
   to save the card or try another claim.

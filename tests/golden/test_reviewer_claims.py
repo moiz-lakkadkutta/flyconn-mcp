@@ -7,7 +7,7 @@ import re
 import pytest
 from flyconn.data.registry import get_dataset
 
-from flyconn_mcp import reviewer, simple
+from flyconn_mcp import claim_page, reviewer, simple
 from flyconn_mcp.datasets import cached_level
 from flyconn_mcp.reviewer import Claim, ClaimCard
 
@@ -61,7 +61,7 @@ def test_uneven_target_is_stated_with_what_was_counted() -> None:
     assert card.caution is not None
     assert "386 input synapses in connections of 5 or more (556 in all)" in card.caution
     done = reviewer.finish_claim(card.claim_id)
-    assert "right: FALSE (0 of 126" in next(
+    assert "right: FALSE. All 126 LC4 neurons connect, and only to the left MN9." in next(
         c.headline for c in done.checks if c.attack == "each_side"
     )
 
@@ -93,3 +93,30 @@ def test_simple_version_has_no_codes_or_jargon() -> None:
         assert "What you learned:" in (said[-1] or "")
         if claim.source == "LB3c":
             assert "Untested idea, not a finding" in (said[-1] or "")
+
+
+def test_side_counts_are_parts_of_one_number() -> None:
+    """71 and 55 are the same 126 cells split by side, not two scores out of 126."""
+
+    def sides(source: str, target: str, hops: int) -> tuple[str, str]:
+        claim = Claim(kind="path", source=source, target=target, max_hops=hops)
+        card = reviewer.attack_claim(reviewer.state_claim(claim).claim_id, "each_side")
+        assert card.say and card.latest
+        return card.say.split("\n")[0], card.latest.headline
+
+    say, headline = sides("LC4", "DNp01", 1)
+    assert (
+        "All 126 danger-spotting cells connect, each to its own side: all 71 on the left to the "
+        "left jump cells, and all 55 on the right to the right jump cells." in say
+    )
+    assert "71 of 126" not in headline and "55 of 126" not in headline
+    say, _ = sides("LB3c", "MN9", 2)
+    assert "11 of the 23 taste cells connect, and only to the left eating cells." in say
+    say, _ = sides("LC4", "MN9", 3)
+    assert "All 126 danger-spotting cells connect, and only to the left eating cells." in say
+    session = reviewer.open_session(
+        reviewer.state_claim(Claim(kind="path", source="LC4", target="DNp01", max_hops=1)).claim_id
+    )
+    reviewer.attack_claim(session.claim.id, "each_side")
+    page = claim_page.render(session)
+    assert "of 126 LC4 neurons connect (right" not in page

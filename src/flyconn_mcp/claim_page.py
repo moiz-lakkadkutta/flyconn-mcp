@@ -19,7 +19,7 @@ from typing import Any, get_args
 
 from pydantic import BaseModel, Field, ValidationError
 
-from flyconn_mcp import reviewer
+from flyconn_mcp import reviewer, simple
 from flyconn_mcp.reviewer import (
     ASKS,
     CROWD_HELD,
@@ -68,6 +68,9 @@ MAX_DOTS = 40
 class SavedCard(BaseModel):
     path: str = Field(description="The saved HTML file. Give this to the user.")
     rerun: str = Field(description="Command that rebuilds the card, run in the flyconn-mcp folder.")
+    say: str | None = Field(
+        default=None, description="Simple version: send the user exactly this text."
+    )
 
 
 def _count(t: dict[str, Any]) -> str:
@@ -166,11 +169,16 @@ def _fewest(s: Session) -> str:
     if (r := s.results.get("other_fly")) and "source_neurons" in r.numbers:
         tests.append((f"in {label(str(r.numbers['dataset']))}", r.numbers))
     sides = s.results["each_side"].numbers if "each_side" in s.results else {}
-    tests += [(f"{k} {who} only", t) for k, t in sides.items()]
+    if c.kind == "path" and sides and reviewer.own_sides(sides):
+        # Each neuron connects on its own side, so count each side against its own total.
+        sides = {k: {**t, "source_neurons": t["same_side_total"]} for k, t in sides.items()}
+        tests += [(f"{k} side", t) for k, t in sides.items()]
+    else:
+        tests += [(f"to the {k} {who}", t) for k, t in sides.items()]
     where, t = min(
         tests, key=lambda x: x[1]["source_neurons_with_a_route"] / x[1]["source_neurons"]
     )
-    text = f"{_count(t)} source neurons ({where})"
+    text = f"{_count(t)} {c.source} neurons connect ({where})"
     if t.get("synapses"):
         text += f", {t['synapses']:,} synapses in all"
     return text
@@ -234,7 +242,7 @@ def _evidence(s: Session, r: Check) -> str:
             text += f" {', '.join(renamed)}."
         return f"<p>{escape(text)}</p>"
     if r.attack == "each_side":
-        return f"<p>{escape(f'{side_words(c, n)} {s.uneven}'.strip())}</p>"
+        return f"<p>{escape(f'{side_words(c, n, s.opening)} {s.uneven}'.strip())}</p>"
     if r.attack == "the_crowd":
         group = str(n["peer_group"]).replace("_", " ")
         return (
@@ -292,6 +300,23 @@ def _methods(c: Claim) -> str:
     return text
 
 
+def _plain(s: Session) -> str:
+    """The small print for someone outside the field."""
+    few = f"{1 / THIN_SHARE:.0f}"
+    text = (
+        "This card checks one sentence against wiring maps of fruit fly brains. A map shows which "
+        "cells touch, not what a living fly does. Neurons are the brain's cells; synapses are the "
+        f"contact points between them; {s.claim.source} neurons are the cells the claim starts "
+        "from; a step is one link between two cells. “Held” means the claim passed a mark we "
+        "chose ourselves, "
+        f"often a low one: 1 in {few} of those cells still connecting is enough. “Not run” means "
+        "nobody checked it here, so it is not a pass. "
+    )
+    if s.repair:
+        text += "The untested alternative fits the map, but nobody has tried to break it. "
+    return text + "The last two lines let someone else repeat this exactly."
+
+
 def _cells(s: Session) -> str:
     """What the two cell types are, from the dataset's own labels."""
     w = reviewer.load(s.claim.dataset)
@@ -319,7 +344,8 @@ def command(s: Session) -> str:
         parts += ["--effect", c.effect]
     parts += ["--dataset", c.dataset, "--min-weight", str(c.min_weight)]
     if asked := [a for a in ASKS if a in s.results and a not in s.auto]:
-        parts += ["--attacks", ",".join(asked)]
+        every = asked == reviewer._applicable(c)  # pyright: ignore[reportPrivateUsage]
+        parts += ["--attacks", "all" if every else ",".join(asked)]
     return shlex.join(parts)
 
 
@@ -448,7 +474,8 @@ def render(s: Session, today: datetime.date | None = None) -> str:
         else []
     )
     notes = ["Wiring only: it does not show what the neurons do.", *cited, *skipped]
-    foot.append(f"<p>{e(' '.join(notes))}</p>")
+    foot.append(f"<p><strong>In plain words.</strong> {e(_plain(s))}</p>")
+    foot.append(f"<p><strong>For specialists.</strong> {e(' '.join(notes))}</p>")
     foot.append(f"<p>{e(_methods(c))}</p>")
     prov = next(iter(s.prov.values()))
     sets = " and ".join(label(ref) for ref in s.prov)
@@ -459,7 +486,7 @@ def render(s: Session, today: datetime.date | None = None) -> str:
     )
     foot.append(f"<p>Rebuild it in the flyconn-mcp folder: <code>{_code(command(s))}</code></p>")
     fewest = (
-        f'<p class="fewest"><strong>Fewest neurons in any test: {e(_fewest(s))}.</strong></p>'
+        f'<p class="fewest"><strong>Weakest count in any check: {e(_fewest(s))}.</strong></p>'
         if s.opening.true
         else ""
     )
@@ -521,7 +548,9 @@ def save(s: Session, out: Path | None = None) -> SavedCard:
         path.write_text(page, encoding="utf-8")
     except OSError as exc:
         raise reviewer.ToolError(f"Cannot save {path}: {exc.strerror}.") from exc
-    return SavedCard(path=str(path.resolve()), rerun=command(s))
+    full = str(path.resolve())
+    say = f"Saved: {full}\n\n{simple.invitation(s)}" if simple.known(s.claim) else None
+    return SavedCard(path=full, rerun=command(s), say=say)
 
 
 def _wanted(text: str, c: Claim) -> list[str]:
