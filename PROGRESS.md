@@ -13,6 +13,9 @@ Resume here. Scope and decisions: `PLAN.md`.
   not special, one still standing.
 - Local only, not pushed. **Waiting at Gate A: the owner plays it.** Next: a saved claim card with
   a one-command rerun, then a reviewer pass, then Gate B.
+- To do after Gate A: README and play instructions should say to wait a few seconds after starting
+  Claude Code. `/mcp__flyconn__reviewer_2` gives "Unknown command" until the server has connected
+  (seen by the hub session, which otherwise played claim 2 from start to card without trouble).
 
 ## 2026-12-22: PRs merged, compare_across_datasets, flyconn 0.5.1
 
