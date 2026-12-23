@@ -13,9 +13,10 @@ Resume here. Scope and decisions: `PLAN.md`.
   not special, one still standing.
 - Local only, not pushed. **Waiting at Gate A: the owner plays it.** Next: a saved claim card with
   a one-command rerun, then a reviewer pass, then Gate B.
-- To do after Gate A: README and play instructions should say to wait a few seconds after starting
-  Claude Code. `/mcp__flyconn__reviewer_2` gives "Unknown command" until the server has connected
-  (seen by the hub session, which otherwise played claim 2 from start to card without trouble).
+- Claim card "A+" built (the owner's pick, relayed by the hub): `save_claim_card` and
+  `flyconn-mcp card ...`. Next: the hub's simulated players, then the owner plays, then Gate B.
+- The default cache's MaleCNS store has no per-transmitter probabilities, the google-fly one has;
+  wiring is identical. Redraws differ slightly (DNge062 to MN9: 97 % and 95 %), so cards say which.
 
 ## 2026-12-22: PRs merged, compare_across_datasets, flyconn 0.5.1
 

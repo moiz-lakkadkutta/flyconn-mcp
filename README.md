@@ -31,7 +31,7 @@ comparisons; `list_datasets` reports sizes and what is cached.
 | `neuron_partners` | Top upstream / downstream partner types of a cell type: synapses, share of input/output, signed synapses; `min_weight` threshold (default 5) |
 | `find_paths` | Paths (≤4 hops) from one cell type to another, grouped by type sequence: strength (product of input fractions), net sign, and stability across synapse thresholds (1×, 2×, 4× `min_weight`) and 100 NT-sign samples. Refuses searches over 300,000 paths rather than ranking a cut-off list |
 | `compare_across_datasets` | One cell type's input or output partner profile in two connectomes (default MaleCNS vs FlyWire 783, names matched through the published cross-reference, e.g. MN9 = CB0701), tested against left/right variability: similarity, permutation p-value, graded verdict, partner types that differ most |
-| `state_claim`, `attack_claim` | Reviewer 2 (below): state a claim about wiring, then pick attacks that might kill it; code decides every outcome |
+| `state_claim`, `attack_claim`, `save_claim_card` | Reviewer 2 (below): state a claim about wiring, then pick attacks that might kill it; code decides every outcome |
 
 Every query result includes `provenance`: dataset@version, the store's converter and build
 date, flyconn and flyconn-mcp versions, every parameter, the threshold and the sign policy.
@@ -43,6 +43,20 @@ In Claude Code, type `/mcp__flyconn__reviewer_2`. Pick a suggested claim or brin
 threshold, redrawn transmitter guesses, another fly, each side of the brain apart, or the crowd
 (could any neuron type say this?). You get a claim card with each check held, weakened, broke,
 not special, inconclusive or **not run**. Rules and limits: `docs/reviewer-2.md`.
+
+Wait a few seconds after starting Claude Code: "Unknown command" means the server is still
+connecting, so try again.
+
+Ask for the card at the end and `save_claim_card` writes it as a one-page HTML file you can print
+(in `~/flyconn-claims`, or `$FLYCONN_MCP_CARDS`). Each card carries the command that rebuilds it:
+
+```sh
+uv run flyconn-mcp card path LB3c MN9 --max-hops 2 --attacks all
+```
+
+Transmitter redraws depend on the data level: a `weights` download has only the top prediction's
+confidence, a fuller one has a probability per transmitter. The card says which was used.
+The card's typeface, Schibsted Grotesk, is bundled under the SIL Open Font License.
 
 Needs malecns@1.0; the other-fly attack also needs flywire@783. The first attack on a dataset
 loads its connections (about 1.6 GB peak RSS with both flies).

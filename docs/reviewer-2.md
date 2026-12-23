@@ -42,8 +42,8 @@ animal, one side, or a true statement that is true of nearly everything.
 ## What a professional keeps
 
 A claim card: the claim, each check as held / weakened / broke / not special / inconclusive /
-NOT RUN, the numbers, and provenance. Saving it to a file with a one-command rerun is the next
-stage, after Gate A.
+NOT RUN, the numbers, and provenance. `save_claim_card` writes it as a one-page HTML file that
+carries the command to rebuild it.
 
 ## What could mislead
 
@@ -77,3 +77,17 @@ Simulated readers find misreadings; they do not show what real people prefer.
 - All nine said C's large replacement claim could be taken as approved, though it is untested.
 - Unclear on every card: "stricter threshold", where the 5 % limit comes from, what "at least as
   strongly" measures, and claims that do not name their dataset.
+
+## The built card: "A+"
+
+The owner picked A with five changes from the test. Built in `claim_page.py`:
+
+1. An instruction and a reason under the verdict, chosen by code from the computed status.
+2. The dataset is named in the claim.
+3. The suggested replacement starts with "Untested alternative, do not cite yet".
+4. A methods note says what strength measures and that the 5 % limit is a convention.
+5. Filled and empty dots show how many source neurons connect (a bar above 40 neurons).
+
+The starting result sits above the checks, so it is not counted as one. Orange marks only checks
+that were not run, which also carry an empty box and the words "Not run". The name "Stricter
+threshold" stayed; the dots and the reason now explain it.

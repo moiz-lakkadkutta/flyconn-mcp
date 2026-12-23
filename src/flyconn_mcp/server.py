@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from flyconn_mcp import __version__, compare, paths, queries, reviewer
+from flyconn_mcp import __version__, claim_page, compare, paths, queries, reviewer
 from flyconn_mcp.compare import CrossComparison
 from flyconn_mcp.datasets import DatasetCatalogue, catalogue
 from flyconn_mcp.paths import PathSearch
@@ -194,6 +195,17 @@ def attack_claim(
     return reviewer.attack_claim(claim_id, attack)
 
 
+@server.tool(
+    annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
+)
+def save_claim_card(
+    claim_id: Annotated[str, Field(description="claim_id from state_claim.")],
+) -> claim_page.SavedCard:
+    """Reviewer 2, last step: save the claim card as a one-page HTML document the user can
+    open, print and file. Writes one new file on this computer and returns its path."""
+    return claim_page.save(reviewer.open_session(claim_id))
+
+
 @server.prompt(title="Reviewer 2: I'll try to kill your claim")
 def reviewer_2() -> str:
     """State a claim about fly-brain wiring and pick the attacks that might kill it."""
@@ -201,8 +213,11 @@ def reviewer_2() -> str:
 
 
 def main() -> None:
-    """Console entry point: serve over stdio."""
-    server.run()
+    """Console entry point: serve over stdio, or rebuild a claim card with ``card ...``."""
+    if sys.argv[1:2] == ["card"]:
+        claim_page.rerun(sys.argv[2:])
+    else:
+        server.run()
 
 
 if __name__ == "__main__":

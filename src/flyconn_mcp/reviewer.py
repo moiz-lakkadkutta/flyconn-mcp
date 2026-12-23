@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 from flyconn.data.cache import store_dir
-from flyconn.graph.signs import sign_table
+from flyconn.graph.signs import has_nt_probabilities, sign_table
 from flyconn.uncertainty.nt import sample_signs
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import BaseModel, Field
@@ -85,6 +85,13 @@ class Wiring:
     def __post_init__(self) -> None:
         self.types = self.neurons["cell_type"].to_numpy(dtype=object)
         self.sides = self.neurons["side"].to_numpy(dtype=object)
+        # flyconn's weights-level download has only the top prediction's confidence, so the
+        # same seed gives slightly different redraws there than on a store with probabilities.
+        self.nt_basis = (
+            "each transmitter's predicted probability"
+            if has_nt_probabilities(self.neurons)
+            else "the top prediction's confidence only (this copy of the data has no more)"
+        )
 
     def ids(self, cell_type: str) -> np.ndarray:
         return np.flatnonzero(self.types == cell_type)
@@ -343,7 +350,7 @@ class Session:
     opening: Test
     results: dict[str, Check] = field(default_factory=dict)
     prov: dict[str, Provenance] = field(default_factory=dict)
-    repair: str | None = None
+    repair: tuple[int, Claim] | None = None  # (synapse threshold, nearby claim true there)
 
 
 _sessions: OrderedDict[str, Session] = OrderedDict()
@@ -411,7 +418,11 @@ def _card(s: Session, latest: Check | None) -> ClaimCard:
         latest=latest,
         checks=checks,
         attacks_left=left,
-        repair_hint=s.repair,
+        repair_hint=(
+            f"At {s.repair[0]}+ synapses this is true instead: {s.repair[1].sentence()}."
+            if s.repair
+            else None
+        ),
         provenance=list(s.prov.values()),
     )
 
@@ -423,7 +434,7 @@ def _record(s: Session, w: Wiring) -> None:
     prov = w.prov.model_copy(deep=True)
     prov.params = s.claim.model_dump()
     prov.min_weight = s.claim.min_weight
-    prov.sign_policy = "argmax of predicted transmitter; sign_guesses samples its probabilities"
+    prov.sign_policy = f"argmax of predicted transmitter; sign_guesses redraws from {w.nt_basis}"
     s.prov[prov.dataset] = prov
 
 
@@ -461,8 +472,12 @@ def _sign_guesses(s: Session, w: Wiring) -> Check:
         attack="sign_guesses",
         outcome=outcome,
         headline=f"{c.source} {c.effect} {c.target} in {share:.0%} of {N_SIGN_DRAWS} redraws of "
-        f"the predicted transmitters ({SIGN_HELD:.0%} needed).",
-        numbers={"share_with_claimed_sign": round(share, 3), "draws": N_SIGN_DRAWS},
+        f"the predicted transmitters ({SIGN_HELD:.0%} needed). Drawn from {w.nt_basis}.",
+        numbers={
+            "share_with_claimed_sign": round(share, 3),
+            "draws": N_SIGN_DRAWS,
+            "drawn_from": w.nt_basis,
+        },
     )
 
 
@@ -613,21 +628,21 @@ _RUN: dict[str, Callable[[Session, Wiring], Check]] = {
 }
 
 
-def _repair(c: Claim, w: Wiring, threshold: int) -> str | None:
+def _repair(c: Claim, w: Wiring, threshold: int) -> tuple[int, Claim] | None:
     """The nearest looser claim that is true at ``threshold``, if there is one."""
     src, tgt = _ends(w, c)
     if c.kind == "path":
         for hops in range(c.max_hops + 1, MAX_HOPS + 1):
             looser = c.model_copy(update={"max_hops": hops})
             if evaluate(looser, w, src, tgt, threshold).true:
-                return f"At {threshold}+ synapses this is true instead: {looser.sentence()}."
+                return threshold, looser
         return None
     rank = evaluate(c, w, src, tgt, threshold).numbers["rank"]
     if rank is None or rank <= c.top_k:
         return None
     looser = c.model_copy(update={"top_k": rank})
     if evaluate(looser, w, src, tgt, threshold).true:
-        return f"At {threshold}+ synapses this is true instead: {looser.sentence()}."
+        return threshold, looser
     return None
 
 
@@ -653,13 +668,18 @@ def state_claim(c: Claim) -> ClaimCard:
     return _card(s, None)
 
 
-def attack_claim(claim_id: str, attack: Attack) -> ClaimCard:
+def open_session(claim_id: str) -> Session:
     s = _sessions.get(claim_id)
     if s is None:
         raise ToolError(
             f"No open claim {claim_id!r}. Call state_claim first (claims are kept in "
             "memory and are lost when the server restarts)."
         )
+    return s
+
+
+def attack_claim(claim_id: str, attack: Attack) -> ClaimCard:
+    s = open_session(claim_id)
     if not s.opening.true:
         raise ToolError("This claim is already false as stated. State a new one with state_claim.")
     left = [a for a in _applicable(s.claim) if a not in s.results]
@@ -707,7 +727,8 @@ How to play each round:
 - Call attack_claim with their choice. Give the headline of `latest` in plain words, with its
   numbers, then the menu of attacks left. Mention repair_hint when there is one.
 - When no attacks are left, or the player stops, show the claim card: every check with its
-  outcome, including those marked not run, and the verdict.
+  outcome, including those marked not run, and the verdict. Offer to save it as a one-page
+  document with save_claim_card, and give the player the path it returns.
 
 Rules:
 - The tool decides every outcome and the verdict. You may explain them but never decide them,
