@@ -58,3 +58,22 @@ stage, after Gate A.
   strengths of about ten candidate claims.
 - The three suggested claims were picked by hand, after seeing results, so that each behaves
   differently.
+
+## Claim card: A/B test of three layouts (2026-12-23)
+
+Nine simulated readers (Sonnet; three personas x three cards, each card read first once per
+persona), six factual questions on the first card with a key fixed beforehand, then a ranking.
+Simulated readers find misreadings; they do not show what real people prefer.
+
+| | Correct answers | Ranked first | Ranked last |
+|---|---|---|---|
+| A, coloured gaps | 18 of 18 | 5 | 0 |
+| B, the thread | 16 of 18 | 0 | 8 |
+| C, what you can write | 18 of 18 | 4 | 1 |
+
+- Newcomer: A three times. Fly researcher: A twice, C once. Lab head (grey print): C three times.
+- B's two lost points: the starting claim was counted as a fifth check (one reader hedged, scored
+  as a miss). One B reader opened all three images at once, so that first read was not clean.
+- All nine said C's large replacement claim could be taken as approved, though it is untested.
+- Unclear on every card: "stricter threshold", where the 5 % limit comes from, what "at least as
+  strongly" measures, and claims that do not name their dataset.
