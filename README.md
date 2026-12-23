@@ -39,7 +39,7 @@ date, flyconn and flyconn-mcp versions, every parameter, the threshold and the s
 ### Reviewer 2: "State a claim. I'll try to kill it."
 
 In Claude Code, type `/mcp__flyconn__reviewer_2`. Pick a suggested claim or bring your own
-("A reaches B within N hops", "A is B's top input"), then choose the attack: a stricter synapse
+("A reaches B within N steps", "A is B's top input"), then choose the attack: a stricter synapse
 threshold, redrawn transmitter guesses, another fly, each side of the brain apart, or the crowd
 (could any neuron type say this?). You get a claim card with each check held, weakened, broke,
 not special, inconclusive or **not run**. Rules and limits: `docs/reviewer-2.md`.

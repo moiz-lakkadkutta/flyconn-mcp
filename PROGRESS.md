@@ -14,9 +14,11 @@ Resume here. Scope and decisions: `PLAN.md`.
 - Local only, not pushed. **Waiting at Gate A: the owner plays it.** Next: a saved claim card with
   a one-command rerun, then a reviewer pass, then Gate B.
 - Claim card "A+" built (the owner's pick, relayed by the hub): `save_claim_card` and
-  `flyconn-mcp card ...`. Next: the hub's simulated players, then the owner plays, then Gate B.
+  `flyconn-mcp card ...`. 
 - The default cache's MaleCNS store has no per-transmitter probabilities, the google-fly one has;
   wiring is identical. Redraws differ slightly (DNge062 to MN9: 97 % and 95 %), so cards say which.
+- Hub playtest (newcomer, chaos, researcher; `docs/playtests/`) fixed: thin-evidence rule, "Not
+  settled" verdict, input checks, plain names. Next: the owner plays (Gate A).
 
 ## 2026-12-22: PRs merged, compare_across_datasets, flyconn 0.5.1
 

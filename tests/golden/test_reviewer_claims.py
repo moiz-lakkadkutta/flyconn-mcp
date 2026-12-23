@@ -39,3 +39,22 @@ def test_the_three_suggested_claims_end_differently() -> None:
     assert sugar.status == "killed" and outcomes(sugar)["stricter_threshold"] == "broke"
     assert outcomes(looming)["the_crowd"] == "not_special"
     assert escape.status == "still_standing" and set(outcomes(escape).values()) == {"held"}
+
+
+def test_thin_or_undecided_evidence_is_not_still_standing() -> None:
+    """Found by the playtest of 2026-12-23: these used to read "You can cite this"."""
+    thin = play(Claim(kind="path", source="LLPC1", target="DNa02", max_hops=1))
+    assert thin.status == "wounded" and outcomes(thin)["other_fly"] == "weakened"
+    broader = play(Claim(kind="path", source="LB3c", target="GNG038", max_hops=1))
+    several = play(Claim(kind="top_input", source="T5d", target="VS", top_k=3))
+    for card in (broader, several):
+        assert outcomes(card)["other_fly"] == "inconclusive"
+        assert card.status == "undecided"
+    text = next(c.headline for c in several.checks if c.attack == "other_fly")
+    assert "VS1, VS2" in text and "[" not in text
+
+
+def test_uneven_target_is_stated_with_what_was_counted() -> None:
+    card = reviewer.state_claim(Claim(kind="path", source="LC4", target="MN9", max_hops=3))
+    assert card.caution is not None and "Right MN9: 0 of 126" in card.caution
+    assert "386 input synapses in connections of 5 or more (556 in all)" in card.caution

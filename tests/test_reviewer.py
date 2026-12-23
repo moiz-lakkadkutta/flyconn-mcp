@@ -11,6 +11,7 @@ from conftest import write_store
 from flyconn.testing import synthetic_connectome
 from mcp import Client
 
+from flyconn_mcp.reviewer import Claim
 from flyconn_mcp.server import server
 
 pytestmark = pytest.mark.anyio
@@ -36,7 +37,9 @@ def build(ref: str, edges: list[tuple[int, int, int]], rename: dict[str, str]) -
         neurons[c] = 1.0 if c == "nt_p_acetylcholine" else 0.0
     neurons.loc[6, ["nt_p_acetylcholine", "nt_p_gaba"]] = [0.7, 0.3]
     if ref == "malecns@1.0":
-        neurons["fafb_783_cell_type"] = [None if t == "THIN" else f"F_{t}" for t in types]
+        neurons["fafb_783_cell_type"] = [
+            None if t == "THIN" else f"F_{rename.get(t, t)}" for t in types
+        ]
     ids = neurons["neuron_id"].to_numpy()
     frame = pd.DataFrame(
         {
@@ -80,7 +83,7 @@ SOLID = {"kind": "path", "source": "SRC", "target": "TGT", "max_hops": 2, "effec
 
 async def test_new_claim_lists_every_check_as_not_run(flies: Path) -> None:
     card = await attack(SOLID)
-    assert card["claim"] == "SRC reaches TGT within 2 hops and excites it"
+    assert card["claim"] == "SRC reaches TGT within 2 steps and excites it"
     assert card["status"] == "untested"
     assert {c["outcome"] for c in card["checks"]} == {"not_run"}
     assert {"silencing_simulation", "rewired_brain"} <= {c["attack"] for c in card["checks"]}
@@ -97,6 +100,7 @@ async def test_solid_claim_survives_every_available_attack(flies: Path) -> None:
     assert card["status"] == "still_standing"
     assert card["attacks_left"] == []
     assert "not proof" in card["verdict"] and "not run" in card["verdict"].lower()
+    assert "_" not in card["verdict"] and "@" not in card["verdict"]  # no internal names
     assert {p["dataset"] for p in card["provenance"]} == {"malecns@1.0", "flywire@783"}
 
 
@@ -138,7 +142,7 @@ async def test_false_claim_is_dead_on_arrival(flies: Path) -> None:
     card = await attack({**SOLID, "max_hops": 1})
     assert card["status"] == "false_at_the_start"
     assert card["attacks_left"] == []
-    assert "2 hops" in card["repair_hint"]
+    assert "2 steps" in card["repair_hint"]
 
 
 async def test_wrong_sign_is_false_at_the_start(flies: Path) -> None:
@@ -200,3 +204,68 @@ async def test_uneven_reconstruction_is_flagged(cache: Path) -> None:
     build("malecns@1.0", [(0, 2, 50), (2, 3, 400), (2, 4, 40)], {})
     card = await attack(SOLID, "each_side")
     assert "less completely reconstructed" in card["latest"]["headline"]
+
+
+MANY = {f"P{i:02d}": "MANY" for i in range(PEERS)}
+MANY_CLAIM = {"kind": "path", "source": "MANY", "target": "TGT", "max_hops": 1}
+
+
+def many(cache: Path, here: int, there: int) -> None:
+    """MANY has 25 neurons; ``here`` / ``there`` of them contact both TGT neurons."""
+    links = {n: [(len(TYPES) + i, t, 60) for i in range(n) for t in (3, 4)] for n in (here, there)}
+    build("malecns@1.0", EDGES + links[here], MANY)
+    build("flywire@783", EDGES + links[there], {"TGT": "F_TGT", **dict.fromkeys(MANY, "F_MANY")})
+
+
+@pytest.mark.parametrize(("there", "want"), [(2, "weakened"), (3, "held"), (25, "held")])
+async def test_a_few_neurons_in_the_other_fly_do_not_count_as_held(
+    cache: Path, there: int, want: str
+) -> None:
+    """The line is 1 in 10 of the source neurons: 2 of 25 is thin, 3 of 25 is not."""
+    many(cache, 25, there)
+    card = await attack(MANY_CLAIM, "other_fly")
+    assert outcome(card, "other_fly") == want
+    assert f"{there} of 25" in card["latest"]["headline"]
+    assert ("thin" in card["latest"]["headline"]) is (want == "weakened")
+    assert card["status"] == ("wounded" if want == "weakened" else "still_standing")
+
+
+async def test_thin_from_the_start_never_ends_still_standing(cache: Path) -> None:
+    many(cache, 1, 25)
+    card = await attack(MANY_CLAIM, "stricter_threshold", "each_side")
+    assert outcome(card, "stricter_threshold") == outcome(card, "each_side") == "weakened"
+    assert card["status"] == "wounded"
+
+
+async def test_an_inconclusive_check_leaves_the_claim_not_settled(cache: Path) -> None:
+    build("malecns@1.0", EDGES, {})  # no second fly
+    card = await attack(
+        SOLID, "stricter_threshold", "sign_guesses", "other_fly", "each_side", "the_crowd"
+    )
+    assert card["status"] == "undecided"
+    assert "Not settled: other fly" in card["verdict"]
+
+
+async def test_menu_is_ready_to_show(flies: Path) -> None:
+    card = await attack(SOLID, "each_side")
+    assert len(card["menu"]) == len(card["attacks_left"]) + 1 and "stop" in card["menu"][-1]
+    assert [m[:2] for m in card["menu"][:-1]] == ["1.", "2.", "3.", "4."]
+    assert not any("_" in m or "hop" in m for m in card["menu"])
+
+
+async def test_uneven_target_is_a_caution_before_any_attack(cache: Path) -> None:
+    build("malecns@1.0", [(0, 2, 50), (2, 3, 400), (5, 4, 40), (6, 4, 3)], {})
+    card = await attack({**SOLID, "effect": None})
+    assert "Right TGT: 0 of 2 source neurons" in card["caution"]
+    assert "40 input synapses in connections of 5 or more (43 in all)" in card["caution"]
+
+
+@pytest.mark.parametrize("bad", [{"top_k": 0}, {"top_k": -5}, {"max_hops": 0}, {"min_weight": 1}])
+def test_impossible_settings_are_rejected(bad: dict[str, int]) -> None:
+    with pytest.raises(ValueError):
+        Claim(kind="top_input", source="A", target="B", **bad)
+
+
+def test_an_unused_setting_does_not_change_the_id() -> None:
+    a = Claim(kind="top_input", source="A", target="B")
+    assert a.id == Claim(kind="top_input", source="A", target="B", max_hops=2).id

@@ -157,7 +157,9 @@ def state_claim(
     max_hops: Annotated[
         int, Field(ge=1, le=reviewer.MAX_HOPS, description="For path claims; 1 = directly.")
     ] = 3,
-    top_k: Annotated[int, Field(ge=1, le=100, description="For top_input / top_output.")] = 1,
+    top_k: Annotated[
+        int, Field(ge=1, le=reviewer.MAX_RANK, description="For top_input / top_output.")
+    ] = 1,
     effect: Annotated[
         reviewer.Effect | None,
         Field(description="Set only if the claim says the source excites or inhibits the target."),

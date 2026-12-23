@@ -24,7 +24,7 @@ from flyconn.data.cache import store_dir
 from flyconn.graph.signs import has_nt_probabilities, sign_table
 from flyconn.uncertainty.nt import sample_signs
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from flyconn_mcp.compare import naming, resolve
 from flyconn_mcp.provenance import Provenance, provenance
@@ -46,26 +46,60 @@ Status = Literal[
 
 BASE_WEIGHT = 5  # connections below this are never loaded; the FlyWire 783 store has none
 MAX_HOPS = 4
+MAX_RANK = 100
 N_SIGN_DRAWS = 200
 SIGN_HELD, SIGN_WEAKENED = 0.95, 0.50
 CROWD_HELD, CROWD_WEAKENED = 0.05, 0.20
 MIN_PEERS = 20
 UNEVEN = 2.0  # left/right synapse ratio above which each_side warns about reconstruction
+# A true result carried by a smaller share of the source neurons than this is "thin": it can
+# weaken a claim but never count as held. A round-number convention, fixed before looking at
+# how often it fires (docs/reviewer-2.md).
+THIN_SHARE = 0.10
 MAX_CLAIMS = 200
 OTHER_FLY = {"malecns@1.0": "flywire@783", "flywire@783": "malecns@1.0"}
 
+DATASETS = {"malecns@1.0": "MaleCNS v1.0", "flywire@783": "FlyWire 783"}
+NAMES: dict[str, str] = {
+    "stricter_threshold": "Stronger links",
+    "sign_guesses": "Transmitter guess",
+    "other_fly": "Other fly",
+    "each_side": "Both sides",
+    "the_crowd": "Crowd",
+    "silencing_simulation": "Silencing simulation",
+    "rewired_brain": "Rewired brain",
+}
 ASKS: dict[str, str] = {
-    "stricter_threshold": "Does it rest on thin connections? Repeat with 2x and 4x the synapses.",
-    "sign_guesses": f"Does it rest on one guess about transmitters? Redraw them {N_SIGN_DRAWS} "
-    "times from their predicted probabilities.",
-    "other_fly": "Is it one animal's quirk? Repeat in the other connectome.",
-    "each_side": "Is it true in both halves of the brain? Test left and right targets apart.",
-    "the_crowd": "Could almost any neuron type say this? Compare with every type of its class.",
+    "stricter_threshold": "Is it still true if only stronger links count (2 and 4 times the "
+    "synapses)?",
+    "sign_guesses": "Excite or inhibit is predicted, not measured. Is it still true if those "
+    f"predictions are redrawn {N_SIGN_DRAWS} times?",
+    "other_fly": "Is it also true in a second fly's brain?",
+    "each_side": "Is it true for the left and the right side of the brain?",
+    "the_crowd": "Could most cell types of the same broad kind say the same?",
+}
+EVERYDAY: dict[str, str] = {
+    "stricter_threshold": "Two towns look connected on a map. Are they still, if you erase the "
+    "footpaths and keep the main roads?",
+    "sign_guesses": "A forecast says rain. Would slightly different forecasts still say rain?",
+    "other_fly": "One house has the kitchen by the front door. Does the house next door?",
+    "each_side": "One shoe fits. Does the other?",
+    "the_crowd": "My town has a road to London. So do most towns.",
 }
 NOT_AVAILABLE: dict[str, str] = {
     "silencing_simulation": "Not available yet: would silence neurons in a simulated brain.",
     "rewired_brain": "Not available yet: would repeat a simulation in brains with shuffled wiring.",
 }
+
+
+def label(ref: str) -> str:
+    return DATASETS.get(ref, ref)
+
+
+def named(attacks: list[str]) -> str:
+    """Plain names of checks, as a list in words."""
+    names = [NAMES[a].lower() for a in attacks]
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
 # --- wiring ---------------------------------------------------------------------------------
@@ -80,6 +114,8 @@ class Wiring:
     fraction: sp.csr_matrix  # [pre, post] = synapses / all input synapses of post
     prov: Provenance
     signs: np.ndarray
+    synapses_in: np.ndarray  # per neuron, over connections of any size
+    synapses_out: np.ndarray
     _by_threshold: dict[int, sp.csr_matrix] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -125,11 +161,16 @@ def load(ref: str) -> Wiring:
             "ORDER BY 1, 2",
             [BASE_WEIGHT],
         )
-        totals = store.query("SELECT post, sum(weight)::DOUBLE AS w FROM edges GROUP BY 1")
         n = len(neurons)
-        total = np.zeros(n)
-        found = pd.Index(neurons["neuron_id"]).get_indexer(pd.Index(totals["post"]))
-        total[found[found >= 0]] = totals["w"].to_numpy()[found >= 0]
+
+        def totals(end: str) -> np.ndarray:
+            t = store.query(f"SELECT {end} AS k, sum(weight)::DOUBLE AS w FROM edges GROUP BY 1")
+            out = np.zeros(n)
+            found = pd.Index(neurons["neuron_id"]).get_indexer(pd.Index(t["k"]))
+            out[found[found >= 0]] = t["w"].to_numpy()[found >= 0]
+            return out
+
+        total = totals("post")
         pre, post = edges["pre"].to_numpy(), edges["post"].to_numpy()
         w = edges["w"].to_numpy()
         indptr = np.concatenate([[0], np.cumsum(np.bincount(pre, minlength=n))])
@@ -141,6 +182,8 @@ def load(ref: str) -> Wiring:
             fraction=sp.csr_matrix((w / total[post], post, indptr), shape=(n, n)),
             prov=provenance(store),
             signs=signs,
+            synapses_in=total,
+            synapses_out=totals("pre"),
         )
     finally:
         store.close()
@@ -215,17 +258,26 @@ class Claim(BaseModel):
     kind: Kind
     source: str
     target: str
-    max_hops: int = 3
-    top_k: int = 1
+    max_hops: int = Field(default=3, ge=1, le=MAX_HOPS)
+    top_k: int = Field(default=1, ge=1, le=MAX_RANK)
     effect: Effect | None = None
     dataset: str = "malecns@1.0"
-    min_weight: int = BASE_WEIGHT
+    min_weight: int = Field(default=BASE_WEIGHT, ge=BASE_WEIGHT)
     seed: int = 0
+
+    @model_validator(mode="after")
+    def _drop_unused(self) -> Claim:
+        """The same sentence gets the same id: reset the setting this kind does not use."""
+        if self.kind == "path":
+            self.top_k = 1
+        else:
+            self.max_hops = 3
+        return self
 
     def sentence(self) -> str:
         s, t = self.source, self.target
         if self.kind == "path":
-            hops = "directly" if self.max_hops == 1 else f"within {self.max_hops} hops"
+            hops = "directly" if self.max_hops == 1 else f"within {self.max_hops} steps"
             text = f"{s} reaches {t} {hops}"
         else:
             who, whose = (s, f"input of {t}") if self.kind == "top_input" else (t, f"output of {s}")
@@ -249,6 +301,35 @@ class Test:
     text: str
     numbers: dict[str, Any]
 
+    @property
+    def solid(self) -> bool:
+        return self.true and not is_thin(self.numbers)
+
+
+def found_words(kind: Kind, t: dict[str, Any]) -> str:
+    """One test's numbers in words; used in the game and on the saved card."""
+    k, n = t["source_neurons_with_a_route"], t["source_neurons"]
+    if kind == "path":
+        text = f"{k} of {n} source neurons connect"
+        if t.get("synapses") and k:
+            text += f", {t['synapses']:,} synapses in all"
+    elif t["rank"] is None:
+        text = "no synapses"
+    else:
+        text = (
+            f"rank {t['rank']} of {t['partner_types']} types, {t['synapses']:,} synapses from "
+            f"{k} of {n} source neurons"
+        )
+    if (net := t.get("net_signed")) is not None:
+        sign = "excitatory" if net > 0 else "inhibitory" if net < 0 else "sign unknown"
+        text += f", net {sign} (predicted transmitter)"
+    return text
+
+
+def is_thin(t: dict[str, Any]) -> bool:
+    """True result, but under THIN_SHARE of the source neurons carry it."""
+    return bool(t["source_neurons_with_a_route"] < THIN_SHARE * t["source_neurons"])
+
 
 def _sig(x: float) -> float:
     return float(f"{x:.4g}")
@@ -266,7 +347,10 @@ def evaluate(c: Claim, w: Wiring, sources: np.ndarray, targets: np.ndarray, thre
             "source_neurons": len(sources),
         }
         ok = strength > 0
-        text = f"{numbers['source_neurons_with_a_route']} of {len(sources)} source neurons connect"
+        if c.max_hops == 1:
+            direct = _synapses(w, sources=sources)
+            hit = (direct["w"] >= threshold) & np.isin(direct["post"].to_numpy(), targets)
+            numbers["synapses"] = int(np.sum(direct["w"].to_numpy()[np.asarray(hit)]))
         net = None
         if wanted is not None and ok:
             net = float(strengths(w, targets, c.max_hops, threshold, w.signs)[sources].mean())
@@ -282,22 +366,25 @@ def evaluate(c: Claim, w: Wiring, sources: np.ndarray, targets: np.ndarray, thre
         n_syn = by_type.get(name, 0)
         rank = sum(v > n_syn for v in by_type.values()) + 1 if n_syn else None
         ok = rank is not None and rank <= c.top_k
+        pair = cast("pd.DataFrame", syn[labels == name])
         numbers = {
+            "source_neurons_with_a_route": len(np.unique(pair["pre"].to_numpy())),
+            "source_neurons": len(sources),
             "rank": rank,
             "synapses": n_syn,
             "partner_types": len(by_type),
             "top_types": dict(list(by_type.items())[:3]),
         }
-        text = f"rank {rank} of {len(by_type)} types, {n_syn:,} synapses" if rank else "no synapses"
         net = None
         if wanted is not None and ok:
-            pair = cast("pd.DataFrame", syn[labels == name])
             net = float((pair["w"].to_numpy() * w.signs[pair["pre"].to_numpy()]).sum())
     if wanted is not None and ok:
         assert net is not None
         numbers["net_signed"] = _sig(net)
         ok = net * wanted > 0
-        text += f", net {'excitatory' if net > 0 else 'inhibitory' if net < 0 else 'sign unknown'}"
+    text = found_words(c.kind, numbers)
+    if ok and is_thin(numbers):
+        text += f"; thin, fewer than 1 in {1 / THIN_SHARE:.0f}"
     return Test(bool(ok), text, numbers)
 
 
@@ -339,7 +426,12 @@ class ClaimCard(BaseModel):
     opening: Opening = Field(description="Whether the claim is true before any attack.")
     latest: Check | None = Field(description="The attack that was just run.")
     checks: list[Check]
-    attacks_left: list[str] = Field(description="Attacks not run yet.")
+    attacks_left: list[str] = Field(description="Ids for attack_claim, in the order of `menu`.")
+    menu: list[str] = Field(description="Show these lines to the user exactly as written.")
+    caution: str | None = Field(
+        description="Known without any attack. Tell the user with the final card, not before: "
+        "it gives away the both sides check."
+    )
     repair_hint: str | None = Field(description="A nearby claim that the wiring does support.")
     provenance: list[Provenance]
 
@@ -351,6 +443,8 @@ class Session:
     results: dict[str, Check] = field(default_factory=dict)
     prov: dict[str, Provenance] = field(default_factory=dict)
     repair: tuple[int, Claim] | None = None  # (synapse threshold, nearby claim true there)
+    uneven: str = ""  # set when one side has far fewer traced synapses than the other
+    sides: dict[str, dict[str, Any]] = field(default_factory=dict)  # filled when uneven
 
 
 _sessions: OrderedDict[str, Session] = OrderedDict()
@@ -365,36 +459,47 @@ def _applicable(c: Claim) -> list[str]:
     return [a for a in ASKS if a not in skip]
 
 
-def _verdict(s: Session) -> tuple[Status, str]:
-    c = s.claim
-    if not s.opening.true:
-        return "false_at_the_start", (
-            f"False before any attack: at {c.min_weight}+ synapses in {c.dataset}, "
-            f"{s.opening.text}."
-        )
-    todo = _applicable(c)
-    not_run = [a for a in todo if a not in s.results] + list(NOT_AVAILABLE)
-    tail = f" Not run: {', '.join(not_run)}."
-    if not s.results:
-        return "untested", "True in the wiring as stated. Nothing has attacked it yet." + tail
+def _by_outcome(s: Session) -> dict[str, list[str]]:
     by: dict[str, list[str]] = {}
     for name, r in s.results.items():
         by.setdefault(r.outcome, []).append(name)
+    return by
+
+
+def _verdict(s: Session) -> tuple[Status, str]:
+    """The worst outcome decides. "Still standing" needs every check that was run to have held."""
+    c = s.claim
+    if not s.opening.true:
+        return "false_at_the_start", (
+            f"False before any attack: at {c.min_weight}+ synapses in {label(c.dataset)}, "
+            f"{s.opening.text}."
+        )
+    todo = _applicable(c)
+    tail = f" Not run: {named([a for a in todo if a not in s.results] + list(NOT_AVAILABLE))}."
+    if not s.results:
+        return "untested", "True in the wiring as stated. Nothing has attacked it yet." + tail
+    by = _by_outcome(s)
+    weak, unclear, held = (by.get(k, []) for k in ("weakened", "inconclusive", "held"))
+    also = f" Also weakened by: {named(weak)}." if weak else ""
+    unsure = f" Could not decide: {named(unclear)}." if unclear else ""
     if hit := by.get("broke"):
-        return "killed", f"Killed by {', '.join(hit)}." + tail
+        return "killed", f"Killed by: {named(hit)}." + also + unsure + tail
     if by.get("not_special"):
         return "true_but_not_special", (
-            "True, but not special: many comparable neuron types could make the same claim." + tail
+            "True, but not special: many comparable neuron types could make the same claim."
+            + also
+            + unsure
+            + tail
         )
-    if hit := by.get("weakened"):
-        return "wounded", f"Wounded, not dead: {', '.join(hit)} weakened it." + tail
-    unclear = by.get("inconclusive", [])
-    held = by.get("held", [])
-    if not held:
-        return "undecided", f"No attack gave an answer ({', '.join(unclear)})." + tail
-    text = f"Still standing after {len(held)} of {len(todo)} available attacks"
-    text += f"; {', '.join(unclear)} could not decide" if unclear else ""
-    return "still_standing", text + ". That is not proof: this is wiring, not behaviour." + tail
+    if weak:
+        return "wounded", f"Wounded, not dead. Weakened by: {named(weak)}." + unsure + tail
+    if unclear:
+        text = f"Not settled: {named(unclear)} could not give a clear yes or no."
+        return "undecided", text + (f" Held: {named(held)}." if held else "") + tail
+    return "still_standing", (
+        f"Still standing after {len(held)} of {len(todo)} available attacks. That is not proof: "
+        "this is wiring, not behaviour." + tail
+    )
 
 
 def _card(s: Session, latest: Check | None) -> ClaimCard:
@@ -412,12 +517,15 @@ def _card(s: Session, latest: Check | None) -> ClaimCard:
         verdict=verdict,
         opening=Opening(
             true=s.opening.true,
-            headline=f"At {c.min_weight}+ synapses in {c.dataset}: {s.opening.text}.",
+            headline=f"At {c.min_weight}+ synapses in {label(c.dataset)}: {s.opening.text}.",
             numbers=s.opening.numbers,
         ),
         latest=latest,
         checks=checks,
         attacks_left=left,
+        menu=[f"{i}. {NAMES[a]}. {ASKS[a]} {EVERYDAY[a]}" for i, a in enumerate(left, 1)]
+        + (["Or say stop to see your claim card."] if left else []),
+        caution=f"{side_words(c, s.sides)} {s.uneven}" if s.uneven else None,
         repair_hint=(
             f"At {s.repair[0]}+ synapses this is true instead: {s.repair[1].sentence()}."
             if s.repair
@@ -447,7 +555,9 @@ def _stricter_threshold(s: Session, w: Wiring) -> Check:
     src, tgt = _ends(w, c)
     tests = {k: evaluate(c, w, src, tgt, k) for k in (2 * c.min_weight, 4 * c.min_weight)}
     twice, four = tests.values()
-    outcome: Outcome = "broke" if not twice.true else "held" if four.true else "weakened"
+    outcome: Outcome = (
+        "broke" if not twice.true else "held" if twice.solid and four.solid else "weakened"
+    )
     said = "; ".join(
         f"at {k}+: {'true' if t.true else 'FALSE'} ({t.text})" for k, t in tests.items()
     )
@@ -489,7 +599,7 @@ def _other_fly(s: Session, w: Wiring) -> Check:
 
     ref = OTHER_FLY.get(c.dataset)
     if ref is None:
-        return unclear(f"No second connectome is set up for {c.dataset}.")
+        return unclear(f"No second connectome is set up for {label(c.dataset)}.")
     try:
         a, b = open_store(c.dataset), open_store(ref)
     except ToolError as exc:
@@ -502,9 +612,12 @@ def _other_fly(s: Session, w: Wiring) -> Check:
             try:
                 found[t], _, others = resolve(a, b, t, None, names)
             except ToolError:
-                return unclear(f"{t} has no matching name in {ref}, so this tests nothing.")
+                return unclear(f"{t} has no matching name in {label(ref)}, so this tests nothing.")
             if others:
-                return unclear(f"{t} matches several types in {ref}: {found[t]}, {others}.")
+                return unclear(
+                    f"{t} matches several types in {label(ref)}: "
+                    f"{', '.join([found[t], *others])}. No single one can stand in for it."
+                )
             back = rows(
                 b if names.reversed else a,
                 f'SELECT DISTINCT "{names.col_b if names.reversed else names.col_a}" AS x, '
@@ -522,58 +635,101 @@ def _other_fly(s: Session, w: Wiring) -> Check:
     _record(s, other)
     there = c.model_copy(update={"source": found[c.source], "target": found[c.target]})
     test = evaluate(there, other, *_ends(other, there), c.min_weight)
-    label = f"In {ref}, as {there.source} and {there.target}: "
+    where = f"In {label(ref)}, as {there.source} and {there.target}: "
     said = f"{'true' if test.true else 'FALSE'} ({test.text})."
     if broader:
         said += f" Name match is loose: {'; '.join(broader)}."
-    outcome: Outcome = "broke" if not test.true else "inconclusive" if broader else "held"
+    outcome: Outcome = (
+        "broke"
+        if not test.true
+        else "inconclusive"
+        if broader
+        else "held"
+        if test.solid
+        else "weakened"
+    )
     return Check(
         attack="other_fly",
         outcome=outcome,
-        headline=label + said,
-        numbers={"dataset": ref, "names": found, "true": test.true, **test.numbers},
+        headline=where + said,
+        numbers={
+            "dataset": ref,
+            "names": found,
+            "loose": "; ".join(broader),
+            "true": test.true,
+            **test.numbers,
+        },
+    )
+
+
+def side_words(c: Claim, sides: dict[str, dict[str, Any]]) -> str:
+    who = c.source if c.kind == "top_output" else c.target
+    return " ".join(f"{k.capitalize()} {who}: {found_words(c.kind, t)}." for k, t in sides.items())
+
+
+def _halves(c: Claim, w: Wiring) -> dict[str, np.ndarray]:
+    """The end the claim is about (the source of a top-output claim), split by side."""
+    split = _ends(w, c)[0 if c.kind == "top_output" else 1]
+    return {side: split[w.sides[split] == side] for side in ("left", "right")}
+
+
+def _side_tests(c: Claim, w: Wiring) -> dict[str, Test]:
+    src, tgt = _ends(w, c)
+    return {
+        side: evaluate(
+            c, w, *((half, tgt) if c.kind == "top_output" else (src, half)), c.min_weight
+        )
+        for side, half in _halves(c, w).items()
+    }
+
+
+def _uneven(c: Claim, w: Wiring) -> str:
+    """A caution when one side has over UNEVEN times the synapses of the other, else ''."""
+    halves = _halves(c, w)
+    if not all(len(h) for h in halves.values()):
+        return ""
+    out = c.kind == "top_output"
+    every = w.synapses_out if out else w.synapses_in
+    counted: dict[str, float] = {}
+    for side, half in halves.items():
+        own = _synapses(w, sources=half) if out else _synapses(w, targets=half)
+        counted[side] = float(own["w"].to_numpy().sum()) / len(half)
+    low, high = sorted(counted, key=lambda k: counted[k])
+    if counted[high] <= UNEVEN * counted[low]:
+        return ""
+    who, what = (c.source, "output") if out else (c.target, "input")
+    each = " per neuron" if max(len(h) for h in halves.values()) > 1 else ""
+    total = {k: float(every[h].mean()) for k, h in halves.items()}
+    return (
+        f"The {low} {who} has {counted[low]:,.0f} {what} synapses{each} in connections of "
+        f"{BASE_WEIGHT} or more ({total[low]:,.0f} in all); the {high} has {counted[high]:,.0f} "
+        f"({total[high]:,.0f} in all). The {low} may be less completely reconstructed."
     )
 
 
 def _each_side(s: Session, w: Wiring) -> Check:
     c = s.claim
-    src, tgt = _ends(w, c)
-    # Split the end the claim is about: the target, or the source for a top-output claim.
-    split = src if c.kind == "top_output" else tgt
-    top_output = c.kind == "top_output"
-    tests: dict[str, Test] = {}
-    traced: dict[str, float] = {}
-    for side in ("left", "right"):
-        half = split[w.sides[split] == side]
+    for side, half in _halves(c, w).items():
         if not len(half):
             return Check(
                 attack="each_side",
                 outcome="inconclusive",
                 headline=f"No {side} neurons to test, so the two halves cannot be compared.",
             )
-        ends = (half, tgt) if c.kind == "top_output" else (src, half)
-        tests[side] = evaluate(c, w, *ends, c.min_weight)
-        own = _synapses(w, sources=half) if top_output else _synapses(w, targets=half)
-        traced[side] = float(own["w"].to_numpy().sum()) / len(half)
-    n = sum(t.true for t in tests.values())
+    tests = _side_tests(c, w)
     who = c.source if c.kind == "top_output" else c.target
     said = "; ".join(f"{k}: {'true' if t.true else 'FALSE'} ({t.text})" for k, t in tests.items())
-    low, high = sorted(traced, key=lambda k: traced[k])
-    note = ""
-    if traced[high] > UNEVEN * traced[low]:
-        what = "output" if top_output else "input"
-        note = (
-            f" Caution: the {high} {who} has {traced[high]:,.0f} {what} synapses per neuron and "
-            f"the {low} {traced[low]:,.0f}, so one side may be less completely reconstructed."
-        )
+    n = sum(t.true for t in tests.values())
     return Check(
         attack="each_side",
-        outcome="held" if n == 2 else "weakened" if n == 1 else "broke",
-        headline=f"Testing the {who} neurons of each side apart, {said}.{note}",
-        numbers={
-            k: {"true": t.true, "synapses_per_neuron": round(traced[k], 1), **t.numbers}
-            for k, t in tests.items()
-        },
+        outcome="broke"
+        if n == 0
+        else "held"
+        if all(t.solid for t in tests.values())
+        else "weakened",
+        headline=f"Testing the {who} neurons of each side apart, {said}."
+        + (f" Caution: {s.uneven}" if s.uneven else ""),
+        numbers={k: {"true": t.true, **t.numbers} for k, t in tests.items()},
     )
 
 
@@ -590,6 +746,7 @@ def _the_crowd(s: Session, w: Wiring) -> Check:
             headline=f"{c.source} has no class label, so there is no fair group to compare with.",
         )
     group = str(modes.iloc[0])
+    kind = group.replace("_", " ")
     peers = (supers == group).to_numpy() & ~np.isin(w.types, [c.source, c.target])
     grouped = pd.Series(score[peers]).groupby(w.types[peers]).mean()  # drops untyped neurons
     means = np.asarray(grouped, dtype=float)
@@ -597,7 +754,7 @@ def _the_crowd(s: Session, w: Wiring) -> Check:
         return Check(
             attack="the_crowd",
             outcome="inconclusive",
-            headline=f"Only {len(means)} other {group} types; at least {MIN_PEERS} are needed.",
+            headline=f"Only {len(means)} other {kind} types; at least {MIN_PEERS} are needed.",
         )
     mine = float(score[src].mean())
     reach, beat = float((means > 0).mean()), float((means >= mine).mean())
@@ -607,8 +764,9 @@ def _the_crowd(s: Session, w: Wiring) -> Check:
     return Check(
         attack="the_crowd",
         outcome=outcome,
-        headline=f"Of {len(means)} other {group} types, {reach:.0%} also reach {c.target} this "
-        f"way, and {beat:.1%} do so at least as strongly as {c.source} ({CROWD_HELD:.0%} allowed).",
+        headline=f"Of {len(means)} other {kind} types, {reach:.0%} also reach {c.target} this "
+        f"way, and {beat:.1%} do so at least as strongly as {c.source}. Up to "
+        f"{CROWD_HELD:.0%} counts as held, up to {CROWD_WEAKENED:.0%} as weakened.",
         numbers={
             "peer_group": group,
             "peer_types": len(means),
@@ -638,7 +796,7 @@ def _repair(c: Claim, w: Wiring, threshold: int) -> tuple[int, Claim] | None:
                 return threshold, looser
         return None
     rank = evaluate(c, w, src, tgt, threshold).numbers["rank"]
-    if rank is None or rank <= c.top_k:
+    if rank is None or rank <= c.top_k or rank > MAX_RANK:
         return None
     looser = c.model_copy(update={"top_k": rank})
     if evaluate(looser, w, src, tgt, threshold).true:
@@ -661,6 +819,9 @@ def state_claim(c: Claim) -> ClaimCard:
     _record(s, w)
     if not s.opening.true:
         s.repair = _repair(c, w, c.min_weight)
+    elif text := _uneven(c, w):
+        s.uneven = text
+        s.sides = {k: t.numbers for k, t in _side_tests(c, w).items()}
     _sessions[c.id] = s
     _sessions.move_to_end(c.id)
     while len(_sessions) > MAX_CLAIMS:
@@ -721,14 +882,26 @@ picked by hand and that at least one survives every attack available today:
 The player can also bring their own claim about any two cell types.
 
 How to play each round:
-- Call state_claim. Say in one line whether the claim is true to begin with.
-- List attacks_left as a short menu in plain words. Ask which one the player thinks will kill it.
-  Stop and wait: the player chooses, never you.
-- Call attack_claim with their choice. Give the headline of `latest` in plain words, with its
-  numbers, then the menu of attacks left. Mention repair_hint when there is one.
-- When no attacks are left, or the player stops, show the claim card: every check with its
-  outcome, including those marked not run, and the verdict. Offer to save it as a one-page
-  document with save_claim_card, and give the player the path it returns.
+- Call state_claim. Say in one line whether the claim is true to begin with. If it is false, say
+  what the wiring shows instead (repair_hint) and offer that claim or a new one. No table.
+- Show `menu` exactly as written: same numbers, names, order and last line. Ask which one the
+  player thinks will kill the claim. Stop and wait: the player chooses, never you.
+- Call attack_claim with the matching entry of attacks_left. Say what happened in one or two plain
+  sentences with the key count, then reuse that attack's everyday comparison from the menu to say
+  what it means for this claim. Then show the new `menu`. Mention repair_hint when there is one.
+- When no attacks are left, or the player stops, show the claim card once: every check with its
+  outcome, including those not run or that could not decide, then `verdict`, then `caution` if
+  there is one. End that same message with these three choices:
+  "Save this card", "Try another claim (1, 2 or 3 above)", "State your own claim".
+- To save, call save_claim_card, give the path it returns, and invite another claim, naming one
+  of the three that has not been played yet. Leave the rebuild command out unless asked.
+
+Words:
+- Say "steps", never "hops". Say "links" for connections, and explain "synapses" once as the
+  contact points that make up a link. Say what a cell does whenever its code name first appears.
+- Never show ids or field names such as stricter_threshold, not_special, attacks_left or
+  malecns@1.0. Use the names in `menu` and "the male fly brain map (MaleCNS)".
+- If the player is lost, explain the menu again in everyday words. Never hint which to pick.
 
 Rules:
 - The tool decides every outcome and the verdict. You may explain them but never decide them,

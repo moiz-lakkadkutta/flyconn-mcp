@@ -10,20 +10,36 @@
 2. Sees whether it holds at all, then a menu of attacks. Guesses which one will kill it.
 3. Picks an attack. The tool runs it and updates the claim card. Picks another, or rewrites the claim.
 
-Claims it accepts: "A reaches B within N hops", "A is among B's top K inputs", "B is among A's
+Claims it accepts: "A reaches B within N steps", "A is among B's top K inputs", "B is among A's
 top K outputs"; each can add "and excites / inhibits it".
 
 ## Attacks and the rules that decide them
 
 Code decides every outcome (`reviewer.py`); the assistant only explains it.
 
-| Attack | Question | Held | Weakened | Failed |
+| Attack (name shown) | Question | Held | Weakened | Failed |
 |---|---|---|---|---|
-| `stricter_threshold` | Does it rest on thin connections? | true at 2x and 4x the synapse threshold | true at 2x only | broke: false at 2x |
-| `sign_guesses` | Does it rest on one guess about transmitters? | claimed sign in >= 95 % of 200 draws | >= 50 % | broke: < 50 % |
-| `other_fly` | Is it one animal's quirk? | true in the other connectome | | broke: false there |
-| `each_side` | Is it true in both halves of the brain? | true for left and right targets | one side only | broke: neither |
-| `the_crowd` | Could almost any neuron type say this? | <= 5 % of peer types do as well | <= 20 % | not special: > 20 % |
+| `stricter_threshold` (Stronger links) | Does it rest on thin connections? | true at 2x and 4x the synapse threshold, neither thin | true at 2x, but false at 4x or thin | broke: false at 2x |
+| `sign_guesses` (Transmitter guess) | Does it rest on one guess about transmitters? | claimed sign in >= 95 % of 200 draws | >= 50 % | broke: < 50 % |
+| `other_fly` (Other fly) | Is it one animal's quirk? | true in the other connectome, not thin | true but thin | broke: false there |
+| `each_side` (Both sides) | Is it true in both halves of the brain? | true for left and right targets, neither thin | one side only, or thin | broke: neither |
+| `the_crowd` (Crowd) | Could almost any neuron type say this? | <= 5 % of peer types do as well | <= 20 % | not special: > 20 % |
+
+**Thin evidence.** A path claim is true if at least one source neuron has a route. A true result is
+*thin* when fewer than 1 in 10 source neurons carry it. Thin can weaken a claim and never counts
+as held.
+
+- 10 % is a round-number convention. It was fixed before measuring how often it fires, after the
+  playtest had reported LLPC1 to DNa02 (1 of 219 neurons in FlyWire).
+- How often it fires, for direct claims between randomly drawn connected types in MaleCNS (seed
+  0, one target each): 37 % of 150 source types with 10 or more neurons at 5+ synapses, and none
+  of 297 types with fewer than 10.
+- It cannot fire for a type of 10 neurons or fewer, because one neuron is already 1 in 10. So
+  every card also prints the smallest count found in any test, whatever its size.
+
+**Verdict.** The worst outcome decides: broke, then not special, then weakened, then
+inconclusive. One inconclusive check makes the claim "Not settled". "Still standing" needs every
+check that was run to have held, and its headline counts the checks nobody can run yet.
 
 - Missing evidence is `inconclusive`, never a pass: no name match, no sided neurons, under 20
   peers, or a match that holds only for a broader type name in the other dataset.
@@ -54,7 +70,7 @@ carries the command to rebuild it.
   other fly can be biology or method. The FlyWire store has no connections under 5 synapses.
 - A failure on one side can be patchy reconstruction. In MaleCNS the two MN9 neurons have very
   different numbers of traced inputs; `each_side` warns when the sides differ more than twofold.
-- The cut-offs (95 %, 5 %, 20 %) are conventions. They were set after a first look at the
+- The cut-offs (95 %, 5 %, 20 %, and 1 in 10) are conventions. The first three were set after a first look at the
   strengths of about ten candidate claims.
 - The three suggested claims were picked by hand, after seeing results, so that each behaves
   differently.
@@ -89,5 +105,16 @@ The owner picked A with five changes from the test. Built in `claim_page.py`:
 5. Filled and empty dots show how many source neurons connect (a bar above 40 neurons).
 
 The starting result sits above the checks, so it is not counted as one. Orange marks only checks
-that were not run, which also carry an empty box and the words "Not run". The name "Stricter
-threshold" stayed; the dots and the reason now explain it.
+that were not run, which also carry an empty box and the words "Not run".
+
+## Changes after the simulated playtest (2026-12-23)
+
+Reports: `docs/playtests/`. The verdict no longer supports a claim with thin or undecided
+evidence; impossible settings and unusable folders are refused before any work; synapse counts
+say what they count; uneven sides are shown even when that check was not run; the game and the
+card use the same plain check names, "steps", and one everyday comparison per attack.
+
+Known and left alone: the two flies use the same 5-synapse line although they were traced
+differently (the card says so); the card carries today's date, so a rebuild on another day is
+not byte-identical. Ctrl-C in the first two seconds, while Python is still
+loading its libraries, still prints a traceback; after that it is one line.

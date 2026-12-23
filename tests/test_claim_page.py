@@ -7,7 +7,14 @@ import shlex
 from pathlib import Path
 
 import pytest
-from test_reviewer import SOLID, build, flies  # noqa: F401  (fixture)
+from test_reviewer import (  # noqa: F401  (flies is a fixture)
+    EDGES,
+    MANY_CLAIM,
+    SOLID,
+    build,
+    flies,
+    many,
+)
 
 from flyconn_mcp import claim_page, reviewer
 from flyconn_mcp.reviewer import Claim, Session
@@ -31,7 +38,7 @@ def test_killed_card_says_what_to_do_and_shows_gaps(flies: Path) -> None:  # noq
     html = claim_page.render(run(THIN, "stricter_threshold"))
     text = words(html)
     assert "In MaleCNS v1.0, THIN reaches TGT directly" in text
-    assert "Killed by the stricter threshold" in text
+    assert "Killed by the stronger links check" in text
     assert "Do not cite this as worded." in text and "link vanishes" in text
     assert html.count('class="row not_run"') == 5  # other fly, sides, crowd, two simulations
     assert "convention" in text and "Checks run: 1. Not run: 5." in text
@@ -42,17 +49,17 @@ def test_every_status_has_advice(flies: Path) -> None:  # noqa: F811
     every = ("stricter_threshold", "sign_guesses", "other_fly", "each_side", "the_crowd")
     assert "Do not cite this yet" in words(claim_page.render(run(solid)))
     assert "Still standing so far" in words(claim_page.render(run(solid, "each_side")))
-    assert "You can cite this as a wiring result" in words(claim_page.render(run(solid, *every)))
+    assert "Still standing, 2 checks not run" in words(claim_page.render(run(solid, *every)))
     wrong = solid.model_copy(update={"max_hops": 1})
     text = words(claim_page.render(run(wrong)))
     assert "False as stated" in text and "Untested alternative, do not cite yet:" in text
     maybe = Claim(kind="path", source="MAYBE", target="TGT", max_hops=1, effect="excites")
     assert "Weakened, not killed" in words(claim_page.render(run(maybe, "sign_guesses")))
     assert "not true in the other fly" in words(claim_page.render(run(maybe, "other_fly")))
-    assert "No clear answer" in words(claim_page.render(run(THIN, "other_fly")))
+    assert "Not settled" in words(claim_page.render(run(THIN, "other_fly")))
     top = Claim(kind="top_input", source="MID", target="TGT")
     text = words(claim_page.render(run(top, "stricter_threshold", "other_fly", "each_side")))
-    assert "rank 1 of" in text and "The crowd does not apply" in text
+    assert "rank 1 of" in text and "The crowd check does not apply" in text
 
 
 def test_rerun_command_rebuilds_the_same_card(
@@ -92,3 +99,98 @@ def test_command_survives_the_line_break_markup(flies: Path) -> None:  # noqa: F
     s = run(THIN, "stricter_threshold", "each_side")
     code = re.search(r"<code>(.*?)</code>", claim_page.render(s))
     assert code and re.sub(r"<[^>]+>", "", code[1]) == claim_page.command(s)
+
+
+def test_inconclusive_or_thin_never_reads_as_support(cache: Path) -> None:
+    build("malecns@1.0", EDGES, {})
+    solid = Claim(**SOLID)  # type: ignore[arg-type]
+    every = ("stricter_threshold", "sign_guesses", "other_fly", "each_side", "the_crowd")
+    text = words(claim_page.render(run(solid, *every)))
+    assert "Not settled" in text and "Do not cite this as confirmed." in text
+    assert "Could not decide: other fly" in text and "supports this" not in text
+
+
+def test_thin_evidence_shows_its_count_on_the_card(cache: Path) -> None:
+    many(cache, 25, 1)
+    text = words(claim_page.render(run(Claim(**MANY_CLAIM), "stricter_threshold", "other_fly")))  # type: ignore[arg-type]
+    assert "Weakened, not killed" in text
+    assert "Fewest neurons in any test: 1 of 25 source neurons (in FlyWire 783)" in text
+    assert "conventions" in text and "1 in 10" in text
+
+
+def test_card_explains_cells_effect_and_limits(flies: Path) -> None:  # noqa: F811
+    solid = Claim(**SOLID)  # type: ignore[arg-type]
+    text = words(claim_page.render(run(solid, "the_crowd")))
+    assert "SRC: 2 sensory neurons." in text
+    assert "net excitatory (predicted transmitter)" in text
+    assert "up to 20% as weakened" in text
+    assert "hop" not in text.replace("--max-hops", "")
+    wrong = words(claim_page.render(run(solid.model_copy(update={"effect": "inhibits"}))))
+    assert "predicted effect is the opposite" in wrong
+
+
+def test_uneven_sides_show_even_when_not_attacked(cache: Path) -> None:
+    build("malecns@1.0", [(0, 2, 50), (2, 3, 400), (5, 4, 40)], {})
+    text = words(claim_page.render(run(Claim(kind="path", source="SRC", target="TGT", max_hops=2))))
+    assert "Right TGT: 0 of 2 source neurons connect" in text
+    assert "Fewest neurons in any test: 0 of 2 source neurons (right TGT only)" in text
+
+
+CARD = ["path", "THIN", "TGT", "--max-hops", "1"]
+
+
+def test_repeated_and_spaced_attacks_still_save(
+    flies: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    names = "each_side, stricter_threshold,each_side"
+    claim_page.rerun([*CARD, "--attacks", names, "--out", str(tmp_path / "c")])
+    assert "Checks run: 2." in words(next((tmp_path / "c").iterdir()).read_text())
+
+
+@pytest.mark.parametrize(
+    ("extra", "says"),
+    [
+        (["--attacks", "each_side,nope"], "Unknown attack 'nope'"),
+        (["--attacks", "sign_guesses"], "does not apply"),
+        (["--top-k", "0"], "--top-k"),
+        (["--top-k", "-5"], "--top-k"),
+        (["--max-hops", "9"], "--max-hops"),
+    ],
+)
+def test_bad_input_is_refused_before_any_work(
+    flies: Path,  # noqa: F811
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    extra: list[str],
+    says: str,
+) -> None:
+    monkeypatch.setattr(reviewer, "state_claim", lambda c: pytest.fail("work was started"))
+    with pytest.raises(SystemExit) as stop:
+        claim_page.rerun([*CARD, "--out", str(tmp_path / "c"), *extra])
+    assert stop.value.code in (1, 2) and says in capsys.readouterr().err
+
+
+def test_unusable_folder_and_ctrl_c_are_one_line(
+    flies: Path,  # noqa: F811
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "afile").touch()
+    (tmp_path / "ro").mkdir(mode=0o555)
+    for name in ("afile", "ro"):
+        with pytest.raises(SystemExit) as stop:
+            claim_page.rerun([*CARD, "--out", str(tmp_path / name)])
+        err = capsys.readouterr().err
+        assert stop.value.code == 1 and name in err and err.count("\n") == 1
+    for exc in (KeyboardInterrupt(), RuntimeError("Query interrupted")):
+
+        def interrupt(c: Claim, exc: BaseException = exc) -> None:
+            raise exc
+
+        monkeypatch.setattr(reviewer, "state_claim", interrupt)
+        with pytest.raises(SystemExit) as stop:
+            claim_page.rerun([*CARD, "--out", str(tmp_path / "c")])
+        assert stop.value.code == 130 and "no card saved" in capsys.readouterr().err
