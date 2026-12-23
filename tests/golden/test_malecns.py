@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import pytest
+from flyconn.compare import compare_type
 from flyconn.data.registry import get_dataset
 from flyconn.data.store import Store
 from flyconn.graph import ConnectivityMatrix
 from flyconn.uncertainty.stability import path_stability
 
-from flyconn_mcp import paths, queries
+from flyconn_mcp import compare, paths, queries
 from flyconn_mcp.datasets import cached_level
 
 REF = "malecns@1.0"
@@ -66,3 +67,23 @@ def test_subgraph_paths_equal_full_matrix_paths() -> None:
     assert out.n_type_paths == len(by_types)
     for tp in out.type_paths:
         assert tp.strength == pytest.approx(by_types[tuple(tp.types)], rel=1e-4, abs=1e-6)
+
+
+@pytest.mark.skipif(cached_level(get_dataset("flywire@783")) is None, reason="flywire not cached")
+def test_compare_matches_flyconn_full_matrices() -> None:
+    """MN9 (MaleCNS) vs CB0701 (FlyWire): SQL-scoped compare equals flyconn's compare_type.
+
+    flyconn builds both full matrices (several GB peak).
+    """
+    out = compare.compare_across_datasets("MN9", REF, "flywire@783", None, "upstream", 5, 200, 0, 5)
+    a, b = Store.open(REF), Store.open("flywire@783")
+    ref = compare_type(a, b, "MN9", direction="in", n_permutations=200, seed=0, min_weight=5)
+    a.close()
+    b.close()
+    assert out.match.cell_type_b == ref.type_b == "CB0701"
+    assert out.cross_similarity == pytest.approx(ref.cross_similarity, abs=1e-4)
+    assert out.within_similarity_a == pytest.approx(ref.within_similarity_a, abs=1e-4)
+    assert out.within_similarity_b == pytest.approx(ref.within_similarity_b, abs=1e-4)
+    assert out.statistic == pytest.approx(ref.statistic, abs=1e-4)
+    assert out.p_value == pytest.approx(ref.p_value, abs=1e-4)
+    assert out.unmatched_fraction_b == pytest.approx(ref.unmatched_fraction_b, abs=1e-3)

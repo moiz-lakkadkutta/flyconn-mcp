@@ -2,6 +2,43 @@
 
 Resume here. Scope and decisions: `PLAN.md`.
 
+## 2026-12-23: bug fixes and Reviewer 2 (rough version), branch `feat/reviewer-2`
+
+- Fixed: comparing FlyWire → MaleCNS matched nothing and still said "no evidence of difference"
+  (empty cross-reference column; now used in reverse, both directions give 0.9385 for MN9);
+  `find_paths` silently cut searches at 1,000,000 paths (now counted first, refused over 300,000);
+  close-match hints for names containing `_`.
+- New: `state_claim`, `attack_claim`, prompt `reviewer_2`. Design and decision rules:
+  `docs/reviewer-2.md`. A golden test plays the three suggested claims: one killed, one true but
+  not special, one still standing.
+- Local only, not pushed. **Waiting at Gate A: the owner plays it.** Next: a saved claim card with
+  a one-command rerun, then a reviewer pass, then Gate B.
+- Claim card "A+" built (the owner's pick, relayed by the hub): `save_claim_card` and
+  `flyconn-mcp card ...`.
+- The default cache's MaleCNS store has no per-transmitter probabilities, the google-fly one has;
+  wiring is identical. Redraws differ slightly (DNge062 to MN9: 97 % and 95 %), so cards say which.
+- Hub playtest (newcomer, chaos, researcher; `docs/playtests/`) fixed: thin-evidence rule, "Not
+  settled" verdict, input checks, plain names.
+- Outsider retest fixed: a simple version written by code (`simple.py`) is now the default, the
+  expert version is behind "I know this field".
+- Round 3 fixed: left/right counts are written as parts of one number, pass marks come with every
+  result, the next claims have a hook, the card has a plain-words paragraph. Next: retest, then
+  the owner plays (Gate A).
+
+## 2026-12-22: PRs merged, compare_across_datasets, flyconn 0.5.1
+
+- The owner merged PR #1 and PR #2 on 2026-11-28. The local gate and golden tests pass on `main`.
+- Owner go-ahead (relayed 2026-12-22): FlyWire 783 pulled at weights level (123 MB) into the
+  default cache; flyconn pin raised to `>=0.5.1,<0.6` (tests unchanged and passing).
+- `compare_across_datasets` on branch `m1-compare`: flyconn's ADR-0003 method (cross-reference
+  name matching, partner-type profiles, left/right permutation null, Schlegel 2024 verdicts),
+  with per-neuron partner counts from SQL instead of two full matrices (~330 MB vs ~2.5 GB).
+  Offline tests check it against flyconn's `compare_type` on synthetic stores; a golden test
+  does the same for MN9 vs CB0701.
+- CI: `workflow_dispatch` added so the owner can start a run by hand. Actions has still
+  never run on its own.
+- Next: M2, experiments as background jobs (defaults in PLAN.md).
+
 ## 2026-10-26: find_paths, golden tests, PR #1
 
 - Repo is public: github.com/moiz-lakkadkutta/flyconn-mcp. PR #1 is `m1-queries` → `main`.
@@ -45,8 +82,7 @@ Branches: `m0-scaffold` (1 commit) → `m1-queries` (on top).
 
 **Next (M1 remainder)**
 1. ~~`find_paths`~~ (done 2026-10-26).
-2. `compare_across_datasets` with a MaleCNS ↔ FlyWire 783 name resolver (MN9 = CB0701,
-   GNG232 = CB0616), using the `fafb_783_cell_type` column in MaleCNS neurons.
+2. ~~`compare_across_datasets`~~ (done 2026-12-22, branch `m1-compare`).
 3. ~~Golden-marked tests on cached MaleCNS~~ (done 2026-10-26).
 Then M2: experiments as background jobs (no full-dataset sims until then).
 

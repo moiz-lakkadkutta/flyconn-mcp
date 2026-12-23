@@ -84,3 +84,22 @@ async def test_oversized_subgraph_is_refused(store: Path, monkeypatch: pytest.Mo
     assert result.is_error
     text = " ".join(getattr(c, "text", "") for c in result.content)
     assert "min_weight" in text and "max_hops" in text
+
+
+async def test_too_many_paths_are_refused_not_silently_cut(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A capped enumeration keeps an arbitrary subset, so its ranking would be wrong."""
+    monkeypatch.setattr(paths, "MAX_PATHS", 1)
+    async with Client(server) as client:
+        result = await client.call_tool("find_paths", {"source_type": "SRC", "target_type": "OUT"})
+    assert result.is_error
+    text = " ".join(getattr(c, "text", "") for c in result.content)
+    assert "2 paths" in text and "min_weight" in text and "max_hops" in text
+
+
+async def test_path_count_at_the_limit_is_allowed(
+    store: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(paths, "MAX_PATHS", 2)
+    assert (await call({"source_type": "SRC", "target_type": "OUT"}))["n_paths"] == 2

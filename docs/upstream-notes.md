@@ -33,3 +33,10 @@ changed in flyconn; raise each as an issue or fix in a flyconn milestone.
    identical.
 8. **`path_stability` has no `max_paths`.** It calls `find_paths` with the 1,000,000 default.
    flyconn-mcp bounds the work by capping the subgraph size instead.
+9. **`compare_type` builds both full matrices.** MaleCNS + FlyWire peak at ~2.5 GB, though a
+   type's profiles need only its own edges. flyconn-mcp aggregates per-neuron partner counts in
+   SQL and repeats the statistic and permutations (`flyconn_mcp/compare.py`); a golden test
+   checks they agree. Splitting `compare_type` into "profiles from a store" and "test profiles"
+   would let both share one implementation.
+10. **`_xref_column` and `_stat` are private.** flyconn-mcp copies them. Public versions (e.g.
+    `flyconn.compare.xref_column(a, b)`) would keep the rule in one place.
