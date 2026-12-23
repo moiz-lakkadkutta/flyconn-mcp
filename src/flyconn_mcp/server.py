@@ -8,17 +8,20 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from flyconn_mcp import __version__, compare, paths, queries
+from flyconn_mcp import __version__, compare, paths, queries, reviewer
 from flyconn_mcp.compare import CrossComparison
 from flyconn_mcp.datasets import DatasetCatalogue, catalogue
 from flyconn_mcp.paths import PathSearch
 from flyconn_mcp.queries import Direction, NeuronSearch, Partners
+from flyconn_mcp.reviewer import ClaimCard
 
 INSTRUCTIONS = """\
 flyconn queries public Drosophila connectomes (MaleCNS, FlyWire, BANC, ...) offline and runs
 in-silico experiments on them. Wiring is measured; neurotransmitter signs are predicted;
 simulation outputs are model predictions. Report results with their controls and provenance,
 and never download a dataset without telling the user its size first.
+To test whether a claim about wiring holds up, use state_claim and attack_claim; their code
+decides each outcome and the verdict, so report those as they are.
 """
 
 server = MCPServer(
@@ -137,6 +140,64 @@ def compare_across_datasets(
     return compare.compare_across_datasets(
         cell_type, dataset_a, dataset_b, type_b, direction, min_weight, n_permutations, seed, top_n
     )
+
+
+@server.tool(annotations=_QUERY)
+def state_claim(
+    kind: Annotated[
+        reviewer.Kind,
+        Field(
+            description="path: source reaches target within max_hops. top_input: source is among "
+            "target's top_k input types. top_output: target is among source's top_k output types."
+        ),
+    ],
+    source: Annotated[str, Field(description="Exact cell type sending the signal, e.g. 'LC4'.")],
+    target: Annotated[str, Field(description="Exact cell type receiving it, e.g. 'DNp01'.")],
+    max_hops: Annotated[
+        int, Field(ge=1, le=reviewer.MAX_HOPS, description="For path claims; 1 = directly.")
+    ] = 3,
+    top_k: Annotated[int, Field(ge=1, le=100, description="For top_input / top_output.")] = 1,
+    effect: Annotated[
+        reviewer.Effect | None,
+        Field(description="Set only if the claim says the source excites or inhibits the target."),
+    ] = None,
+    dataset: Annotated[str, Field(description="Dataset ref from list_datasets.")] = (
+        DEFAULT_DATASET
+    ),
+    min_weight: Annotated[
+        int, Field(ge=reviewer.BASE_WEIGHT, description="Synapses for a connection to count.")
+    ] = 5,
+) -> ClaimCard:
+    """Reviewer 2, step 1: state a claim about wiring. Returns whether it is true as stated and
+    a claim card listing the attacks that could be run. Let the user pick the attack."""
+    return reviewer.state_claim(
+        reviewer.Claim(
+            kind=kind,
+            source=source,
+            target=target,
+            max_hops=max_hops,
+            top_k=top_k,
+            effect=effect,
+            dataset=dataset,
+            min_weight=min_weight,
+        )
+    )
+
+
+@server.tool(annotations=_QUERY)
+def attack_claim(
+    claim_id: Annotated[str, Field(description="claim_id from state_claim.")],
+    attack: Annotated[reviewer.Attack, Field(description="One of the card's attacks_left.")],
+) -> ClaimCard:
+    """Reviewer 2, step 2: run one attack on an open claim and get the updated claim card.
+    Outcomes and verdict are computed by fixed rules; explain them, never change them."""
+    return reviewer.attack_claim(claim_id, attack)
+
+
+@server.prompt(title="Reviewer 2: I'll try to kill your claim")
+def reviewer_2() -> str:
+    """State a claim about fly-brain wiring and pick the attacks that might kill it."""
+    return reviewer.PROMPT
 
 
 def main() -> None:

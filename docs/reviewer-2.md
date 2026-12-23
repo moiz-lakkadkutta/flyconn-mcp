@@ -1,0 +1,60 @@
+# Reviewer 2: design
+
+2026-12-23, branch `feat/reviewer-2`. Rough version for the owner to play (Gate A).
+
+**Hook:** "State a claim. I'll try to kill it."
+
+## What the player does
+
+1. States a claim about wiring, or picks one of three suggested ones.
+2. Sees whether it holds at all, then a menu of attacks. Guesses which one will kill it.
+3. Picks an attack. The tool runs it and updates the claim card. Picks another, or rewrites the claim.
+
+Claims it accepts: "A reaches B within N hops", "A is among B's top K inputs", "B is among A's
+top K outputs"; each can add "and excites / inhibits it".
+
+## Attacks and the rules that decide them
+
+Code decides every outcome (`reviewer.py`); the assistant only explains it.
+
+| Attack | Question | Held | Weakened | Failed |
+|---|---|---|---|---|
+| `stricter_threshold` | Does it rest on thin connections? | true at 2x and 4x the synapse threshold | true at 2x only | broke: false at 2x |
+| `sign_guesses` | Does it rest on one guess about transmitters? | claimed sign in >= 95 % of 200 draws | >= 50 % | broke: < 50 % |
+| `other_fly` | Is it one animal's quirk? | true in the other connectome | | broke: false there |
+| `each_side` | Is it true in both halves of the brain? | true for left and right targets | one side only | broke: neither |
+| `the_crowd` | Could almost any neuron type say this? | <= 5 % of peer types do as well | <= 20 % | not special: > 20 % |
+
+- Missing evidence is `inconclusive`, never a pass: no name match, no sided neurons, under 20
+  peers, or a match that holds only for a broader type name in the other dataset.
+- `the_crowd` compares mean strength per source neuron with every other type of the same super
+  class. It does not make a claim false; it says the claim is true but unremarkable.
+- Strength is the product of input fractions (synapses / all input synapses in the store),
+  summed over routes and averaged over target neurons. It is computed exactly with sparse
+  products, so nothing is truncated. Routes end at the first target neuron; a route may pass
+  an intermediate neuron twice.
+
+## What a second go teaches
+
+Different attacks expose different weaknesses: thin connections, transmitter guesses, one
+animal, one side, or a true statement that is true of nearly everything.
+
+## What a professional keeps
+
+A claim card: the claim, each check as held / weakened / broke / not special / inconclusive /
+NOT RUN, the numbers, and provenance. Saving it to a file with a one-command rerun is the next
+stage, after Gate A.
+
+## What could mislead
+
+- "Still standing" is not "true". The card says so and always lists what was not run.
+- Wiring is not function. Simulated attacks (silencing, rewired brains) wait for M2 and are
+  shown as NOT RUN.
+- Two flies are two animals of different sex with different reconstruction; a failure in the
+  other fly can be biology or method. The FlyWire store has no connections under 5 synapses.
+- A failure on one side can be patchy reconstruction. In MaleCNS the two MN9 neurons have very
+  different numbers of traced inputs; `each_side` warns when the sides differ more than twofold.
+- The cut-offs (95 %, 5 %, 20 %) are conventions. They were set after a first look at the
+  strengths of about ten candidate claims.
+- The three suggested claims were picked by hand, after seeing results, so that each behaves
+  differently.

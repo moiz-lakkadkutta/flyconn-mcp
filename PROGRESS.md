@@ -2,6 +2,18 @@
 
 Resume here. Scope and decisions: `PLAN.md`.
 
+## 2026-12-23: bug fixes and Reviewer 2 (rough version), branch `feat/reviewer-2`
+
+- Fixed: comparing FlyWire → MaleCNS matched nothing and still said "no evidence of difference"
+  (empty cross-reference column; now used in reverse, both directions give 0.9385 for MN9);
+  `find_paths` silently cut searches at 1,000,000 paths (now counted first, refused over 300,000);
+  close-match hints for names containing `_`.
+- New: `state_claim`, `attack_claim`, prompt `reviewer_2`. Design and decision rules:
+  `docs/reviewer-2.md`. A golden test plays the three suggested claims: one killed, one true but
+  not special, one still standing.
+- Local only, not pushed. **Waiting at Gate A: the owner plays it.** Next: a saved claim card with
+  a one-command rerun, then a reviewer pass, then Gate B.
+
 ## 2026-12-22: PRs merged, compare_across_datasets, flyconn 0.5.1
 
 - The owner merged PR #1 and PR #2 on 2026-11-28. The local gate and golden tests pass on `main`.
