@@ -135,3 +135,44 @@ async def test_unknown_type_suggests_find_neurons(pair: Path) -> None:
 async def test_uncached_dataset_gives_pull_command(store: Path) -> None:
     text = await error({"cell_type": "TGT"})
     assert "flyconn data pull flywire@783 --level weights" in text
+
+
+async def test_reverse_direction_uses_the_other_datasets_cross_reference(pair: Path) -> None:
+    """FlyWire has the malecns column but it is empty; MaleCNS holds the names both ways."""
+    args = {"direction": "upstream", "min_weight": 1, "n_permutations": 200}
+    forward = await call({"cell_type": "T002", **args})
+    reverse = await call(
+        {"cell_type": "F002", "dataset_a": "flywire@783", "dataset_b": "malecns@1.0", **args}
+    )
+    assert reverse["match"]["cell_type_b"] == "T002"
+    assert "malecns@1.0" in reverse["match"]["matched_by"]
+    assert forward["cross_similarity"] > 0
+    assert reverse["cross_similarity"] == pytest.approx(forward["cross_similarity"], abs=1e-4)
+    assert reverse["statistic"] == pytest.approx(forward["statistic"], abs=1e-4)
+    assert reverse["unmatched_fraction_b"] == forward["unmatched_fraction_a"]
+    given = await call(
+        {
+            "cell_type": "F002",
+            "type_b": "T002",
+            "dataset_a": "flywire@783",
+            "dataset_b": "malecns@1.0",
+            **args,
+        }
+    )
+    assert given["cross_similarity"] == reverse["cross_similarity"]
+
+
+async def test_no_comparable_partners_is_an_error_not_a_verdict(cache: Path) -> None:
+    """Without any cross-reference no partner names are shared: refuse, never 'no difference'."""
+    for ref, seed in (("malecns@1.0", 3), ("flywire@783", 4)):
+        neurons, edges = synthetic_connectome(n_neurons=60, n_edges=600, seed=seed)
+        if ref == "flywire@783":
+            neurons["cell_type"] = neurons["cell_type"].map(_flywire_name)
+        write_store(neurons, edges, ref)
+    text = await error({"cell_type": "T002", "type_b": "F002", "min_weight": 1})
+    assert "cannot be compared" in text
+
+
+async def test_no_partners_at_threshold_is_an_error_not_a_verdict(pair: Path) -> None:
+    text = await error({"cell_type": "T002", "min_weight": 10_000})
+    assert "cannot be compared" in text

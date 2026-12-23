@@ -14,6 +14,7 @@ so the numbers match (checked against flyconn in the tests).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import numpy as np
@@ -47,7 +48,10 @@ class TypeMatch(BaseModel):
 
 
 class PartnerDifference(BaseModel):
-    partner_type: str = Field(description="Partner type, in dataset b's names.")
+    partner_type: str = Field(
+        description="Partner type, in the names the two datasets share: "
+        "dataset b's, or dataset a's when only b publishes a cross-reference."
+    )
     fraction_a: float = Field(description="Mean share of the type's synapses in dataset a.")
     fraction_b: float
     difference: float = Field(description="fraction_a - fraction_b.")
@@ -73,7 +77,8 @@ class CrossComparison(BaseModel):
     z: float
     verdict: str
     unmatched_fraction_a: float = Field(
-        description="Share of a's synapses to partners with no name in b's vocabulary; excluded."
+        description="Share of a's synapses to partners with no name in the shared vocabulary; "
+        "excluded."
     )
     unmatched_fraction_b: float
     partner_differences: list[PartnerDifference] = Field(
@@ -85,15 +90,51 @@ class CrossComparison(BaseModel):
 
 
 def _xref_column(a: Store, b: Store) -> str | None:
-    """Column of ``a`` holding ``b``'s type names (flyconn's rule), if a has it."""
+    """Column of ``a`` holding ``b``'s type names (flyconn's rule), if a has it and it is filled.
+
+    The harmonized schema gives every store every cross-reference column, so a column that
+    exists can still be entirely null (FlyWire 783 has no MaleCNS names).
+    """
     prefix = {"flywire": "fafb", "hemibrain": "hemibrain", "manc": "manc", "malecns": "malecns"}
     name = prefix.get(b.spec.name)
     col = f"{name}_{b.spec.version.replace('.', '')}_cell_type" if name else None
-    return col if col in set(a.query("SELECT * FROM neurons LIMIT 0").columns) else None
+    if col not in set(a.query("SELECT * FROM neurons LIMIT 0").columns):
+        return None
+    return col if rows(a, f'SELECT 1 FROM neurons WHERE "{col}" IS NOT NULL LIMIT 1', []) else None
 
 
-def _resolve(
-    a: Store, b: Store, cell_type: str, type_b: str | None, xref: str | None
+@dataclass(frozen=True)
+class Naming:
+    """How two datasets' type names are put into one vocabulary.
+
+    ``col_a`` / ``col_b`` are the columns that label partners in each dataset; at most one of
+    them is a cross-reference column, and the other is ``cell_type``.
+    """
+
+    col_a: str
+    col_b: str
+    source: str  # how the names were matched, for the reader
+
+    @property
+    def reversed(self) -> bool:
+        return self.col_b != "cell_type"
+
+
+def naming(a: Store, b: Store) -> Naming:
+    """a's cross-reference to b if it is filled, else b's to a, else identical names."""
+    if xref := _xref_column(a, b):
+        return Naming(xref, "cell_type", xref)
+    if xref := _xref_column(b, a):
+        return Naming("cell_type", xref, f"{xref} of {b.ref}")
+    return Naming("cell_type", "cell_type", "cell_type")
+
+
+def _split(names: object) -> list[str]:
+    return [s for part in (text(names) or "").split(",") if (s := part.strip())]
+
+
+def resolve(
+    a: Store, b: Store, cell_type: str, type_b: str | None, names: Naming
 ) -> tuple[str, str, list[str]]:
     """b's name for ``cell_type``, how it was matched, and other candidates."""
     if not rows(a, "SELECT 1 FROM neurons WHERE cell_type = ? LIMIT 1", [cell_type]):
@@ -102,33 +143,50 @@ def _resolve(
         if not rows(b, "SELECT 1 FROM neurons WHERE cell_type = ? LIMIT 1", [type_b]):
             raise unknown_type(b, type_b)
         return type_b, "given", []
-    mapping = match_types(a, b, source=xref)
-    hits = mapping[mapping["type_a"] == cell_type]
-    if hits.empty:
-        listed = ""
-        if xref:
-            found = rows(
-                a, f'SELECT DISTINCT "{xref}" AS x FROM neurons WHERE cell_type = ?', [cell_type]
+    listed = ""
+    if names.reversed:
+        # b's neurons carry a's names: take b's types that list cell_type, most neurons first.
+        found = rows(
+            b,
+            f'SELECT cell_type, "{names.col_b}" AS x, count(*) AS n FROM neurons '
+            f'WHERE cell_type IS NOT NULL AND contains("{names.col_b}", ?) GROUP BY 1, 2',
+            [cell_type],
+        )
+        counts: dict[str, int] = {}
+        for r in found:
+            if cell_type in _split(r["x"]):
+                key = str(r["cell_type"])
+                counts[key] = counts.get(key, 0) + int(r["n"])
+        hits = sorted(counts, key=lambda t: (-counts[t], t))
+    else:
+        mapping = match_types(a, b, source=names.col_a)
+        hits = [str(x) for x in mapping[mapping["type_a"] == cell_type]["type_b"]]
+        if not hits and names.col_a != "cell_type":
+            values = rows(
+                a,
+                f'SELECT DISTINCT "{names.col_a}" AS x FROM neurons WHERE cell_type = ?',
+                [cell_type],
             )
-            names = sorted({s for r in found if (s := text(r["x"]))})
-            listed = f" Its {xref} is {', '.join(names)}." if names else f" Its {xref} is empty."
+            given = sorted({s for r in values if (s := text(r["x"]))})
+            listed = f" Its {names.col_a} is {', '.join(given) if given else 'empty'}."
+    if not hits:
         raise ToolError(
             f"{cell_type!r} in {a.ref} has no matching type in {b.ref}.{listed} "
             f"Pass type_b with {b.ref}'s name if you know it (find_neurons on {b.ref} helps)."
         )
-    names = [str(x) for x in hits["type_b"]]
-    return names[0], str(hits.iloc[0]["source"]), names[1:]
+    hits = list(dict.fromkeys(hits))
+    return hits[0], names.source, hits[1:]
 
 
 def _profiles(
-    store: Store, cell_type: str, label_col: str | None, direction: Direction, min_weight: int
+    store: Store, cell_type: str, label_col: str, direction: Direction, min_weight: int
 ) -> dict[str, pd.DataFrame]:
     """Per-neuron partner-label synapse fractions for each side (rows = neurons).
 
     Neurons of the type with no partners at the threshold get all-zero rows, as in flyconn.
     """
     own, other = ("pre", "post") if direction == "downstream" else ("post", "pre")
-    label = f'p."{label_col}"' if label_col else "p.cell_type"
+    label = f'p."{label_col}"'
     counts = store.query(
         f"SELECT q.neuron_id AS nid, coalesce({label}, ?) AS label, sum(e.weight) AS w "
         f"FROM edges e JOIN neurons q ON q.neuron_id = e.{own} "
@@ -183,19 +241,22 @@ def compare_across_datasets(
         raise ToolError("dataset_a and dataset_b must differ.")
     a, b = open_store(dataset_a), open_store(dataset_b)
     try:
-        xref = _xref_column(a, b)
-        name_b, matched_by, others = _resolve(a, b, cell_type, type_b, xref)
+        names = naming(a, b)
+        name_b, matched_by, others = resolve(a, b, cell_type, type_b, names)
         frames = {
-            ("a", s): f for s, f in _profiles(a, cell_type, xref, direction, min_weight).items()
-        } | {("b", s): f for s, f in _profiles(b, name_b, None, direction, min_weight).items()}
+            ("a", s): f
+            for s, f in _profiles(a, cell_type, names.col_a, direction, min_weight).items()
+        } | {
+            ("b", s): f for s, f in _profiles(b, name_b, names.col_b, direction, min_weight).items()
+        }
         prov_params: dict[str, Any] = {
             "cell_type": cell_type,
             "type_b": name_b,
             "direction": direction,
             "n_permutations": n_permutations,
             "seed": seed,
-            "partner_vocabulary_a": xref or "cell_type",
-            "partner_vocabulary_b": "cell_type",
+            "partner_vocabulary_a": names.col_a,
+            "partner_vocabulary_b": names.col_b,
             "method": "flyconn.compare.compare_type (ADR-0003), SQL-scoped",
         }
         prov_a = provenance(a, **prov_params)
@@ -227,6 +288,14 @@ def compare_across_datasets(
         if not len(f):
             groups[k] = np.zeros((0, len(cols)))
 
+    for ds, ref, name in (("a", dataset_a, cell_type), ("b", dataset_b, name_b)):
+        if not any(g.any() for (d, _), g in groups.items() if d == ds):
+            raise ToolError(
+                f"{cell_type!r} and {name_b!r} cannot be compared: {name!r} in {ref} has no "
+                f"{direction} partners at min_weight={min_weight} with a name in the shared "
+                "vocabulary. This is missing evidence, not a similarity result. "
+                "Try a lower min_weight."
+            )
     observed = _stat(groups)
     mean_a = np.vstack([groups[("a", s)] for s in SIDES]).mean(axis=0)
     mean_b = np.vstack([groups[("b", s)] for s in SIDES]).mean(axis=0)
@@ -236,6 +305,13 @@ def compare_across_datasets(
         if not (len(left) and len(right)):
             return None
         return round(_cosine(left.mean(axis=0), right.mean(axis=0)), 4)
+
+    if names.source == "cell_type" and not (mean_a * mean_b).any():
+        raise ToolError(
+            f"{cell_type!r} and {name_b!r} cannot be compared: {dataset_a} and {dataset_b} have "
+            "no cross-reference for each other's names, and none of the partner names are the "
+            "same, so a naming mismatch cannot be told from a difference in wiring."
+        )
 
     rng = np.random.default_rng(seed)
     null = np.empty(n_permutations)
@@ -270,8 +346,9 @@ def compare_across_datasets(
     caveats = [
         "Connectomes are wiring; partner fractions use synapse counts with dataset-specific "
         "detection and thresholds.",
-        f"Type matching uses the published cross-reference ({xref or 'cell_type'}); partner "
-        f"types without a name in {dataset_b} are excluded and reported as unmatched_fraction.",
+        f"Type matching uses the published cross-reference ({names.source}); partner "
+        f"types without a name in {dataset_a if names.reversed else dataset_b} are "
+        "excluded and reported as unmatched_fraction.",
         "Left/right variability within a brain is the null (Schlegel et al. 2024); differences "
         "between individual animals cannot be separated from sex or dataset.",
     ]

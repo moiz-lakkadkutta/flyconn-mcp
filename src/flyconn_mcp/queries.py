@@ -66,7 +66,8 @@ def unknown_type(store: Store, cell_type: str) -> ToolError:
         str(r["cell_type"])
         for r in rows(
             store,
-            "SELECT DISTINCT cell_type FROM neurons WHERE cell_type ILIKE ? ORDER BY 1 LIMIT 10",
+            "SELECT DISTINCT cell_type FROM neurons WHERE cell_type ILIKE ? ESCAPE '\\' "
+            "ORDER BY 1 LIMIT 10",
             [f"%{glob_to_like(cell_type)}%"],
         )
     ]

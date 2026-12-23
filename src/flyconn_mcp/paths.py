@@ -10,9 +10,11 @@ input fractions, and hence strengths, match a full-matrix run.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
+from typing import Any, cast
 
+import numpy as np
 import pandas as pd
+import scipy.sparse as sp
 from flyconn.graph import ConnectivityMatrix
 from flyconn.uncertainty.stability import path_stability
 from mcp.server.mcpserver.exceptions import ToolError
@@ -23,6 +25,9 @@ from flyconn_mcp.queries import UNTYPED, open_store, rows, text, unknown_type
 
 MAX_HOPS = 4
 MAX_SUBGRAPH_NEURONS = 20_000
+# flyconn stops enumerating at 1,000,000 paths without telling path_stability's caller, and
+# which paths it kept is arbitrary (depth-first order). Refuse well before that instead.
+MAX_PATHS = 300_000
 N_SAMPLES = 100
 THRESHOLD_FACTORS = (1, 2, 4)
 SIGN_POLICY = f"sampled from per-neuron NT probabilities, {N_SAMPLES} draws (flyconn nt_model auto)"
@@ -102,6 +107,28 @@ def _subgraph_neurons(store: Any, keep: list[int], min_weight: int) -> pd.DataFr
         by_id = dict(zip(totals["neuron_id"], totals["total"], strict=True))
         neurons["input_synapses_total"] = [float(by_id.get(i, 0)) for i in neurons["neuron_id"]]
     return neurons
+
+
+def _count_walks(
+    m: ConnectivityMatrix, sources: list[int], targets: list[int], max_hops: int
+) -> int:
+    """Walks from sources to their first target in <= max_hops: an upper bound on the paths.
+
+    Equal to flyconn's path count except for walks that revisit a neuron. Costs one sparse
+    vector-matrix product per hop, so it is known before anything is enumerated.
+    """
+    adj = sp.csr_matrix(m.weights, copy=True)
+    adj.data = np.ones(len(adj.data))
+    step = sp.csr_matrix(adj.T)
+    tgt = m.index_of(np.asarray(targets))
+    at = np.zeros(m.n)
+    at[m.index_of(np.asarray(sources))] = 1.0
+    total = 0.0
+    for _ in range(max_hops):
+        at = cast("np.ndarray", step @ at)
+        total += float(at[tgt].sum())
+        at[tgt] = 0.0  # targets are terminal
+    return int(total)
 
 
 def _summarize(paths: pd.DataFrame, top_n: int) -> tuple[int, list[TypePath]]:
@@ -188,6 +215,15 @@ def find_paths(
                 min_weight=min_weight,
                 provenance={"dataset": store.ref, "subgraph_neurons": len(keep)},
             )
+            n_walks = _count_walks(m, src, tgt, max_hops)
+            if n_walks > MAX_PATHS:
+                msg = (
+                    f"Up to {n_walks:,} paths of <= {max_hops} hops at min_weight={min_weight}, "
+                    f"over the limit of {MAX_PATHS:,}. Listing only some of them would rank the "
+                    "wrong paths first, so nothing was listed. Raise min_weight or lower "
+                    "max_hops and try again."
+                )
+                raise ToolError(msg)
             result = path_stability(
                 m,
                 src,

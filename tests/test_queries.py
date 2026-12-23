@@ -6,7 +6,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import write_store
 from flyconn.data.store import Store
+from flyconn.testing import synthetic_connectome
 from mcp import Client
 
 from flyconn_mcp.server import server
@@ -133,3 +135,13 @@ async def test_both_directions_by_default(store: Path) -> None:
 async def test_unknown_type_suggests_close_matches(store: Path) -> None:
     msg = await call_error("neuron_partners", {"cell_type": "tgt"})
     assert "TGT" in msg and "find_neurons" in msg
+
+
+async def test_unknown_type_with_underscore_still_gets_close_matches(cache: Path) -> None:
+    neurons, edges = synthetic_connectome(n_neurons=20, n_edges=60, seed=1)
+    neurons.loc[0, "cell_type"] = "VA7m_lPN"
+    write_store(neurons, edges)
+    async with Client(server) as client:
+        result = await client.call_tool("neuron_partners", {"cell_type": "va7m_lpn"})
+    assert result.is_error
+    assert "Close matches: VA7m_lPN" in " ".join(getattr(c, "text", "") for c in result.content)
