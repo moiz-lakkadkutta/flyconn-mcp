@@ -18,7 +18,7 @@ CELLS = {
     "DNp01": "jump cells",
 }
 CLAIMS = {
-    ("LB3c", "MN9"): "A. The cells that taste sugar and water are just two links away from the "
+    ("LB3c", "MN9"): "A. The cells that taste sugar are just two links away from the "
     "cells that push the fly's mouth out to eat.",
     ("LC4", "MN9"): "B. The cells that spot something rushing at the fly are wired to the cells "
     "that push its mouth out to eat, within three links.",
