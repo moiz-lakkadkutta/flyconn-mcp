@@ -121,7 +121,7 @@ and pick sensible small defaults (trials, duration) that the user can raise.
 This is golden run W2 (`w2_malecns_lb3_silence_gng232.yaml`): MN9 30.1 → 14.1 Hz, d −3.5,
 q 9e-8. Rewired control: MN9 0 Hz. The sign shuffle runs away and must read "uninformative",
 not "passed". The robustness tier is *Conditional* (5 of 8 sign variants). It took 190 s on the
-M4 Pro. The spec drives all LB3 neurons (sugar and water), so the prompt says "taste", not "sugar".
+M4 Pro. The spec drives all LB3 neurons (water, sugar, low-salt and high-salt cells), so the prompt says "taste", not "sugar".
 The honest "conditional" verdict is the hook. Second clip: reproduce Shiu 2024 on shiu@630
 (66.5 vs 65.7 Hz published, 13 s); this needs named root-ID sets shipped in flyconn-mcp.
 - **M2 defaults:**

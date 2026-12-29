@@ -49,7 +49,7 @@ OUTCOMES = {
 }
 # What the cells of the suggested claims are known for; from published work, not this tool.
 KNOWN_FOR = {
-    "LB3c": "taste sugar and water",
+    "LB3c": "taste sugar",
     "LC4": "respond to something looming",
     "MN9": "extend the mouthparts to feed",
     "DNp01": "the giant fiber, triggers escape",
